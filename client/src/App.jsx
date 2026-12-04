@@ -17,12 +17,15 @@ import {
   CLEANUP_ACTIONS,
   computeBoardHealthMetrics,
   computeViewCounts,
-  createDemoWorkspace,
   filterCardsByView,
   formatDueDate,
 } from "./utils/declutter";
-import { TRELLO_API_KEY, getStoredToken, storeToken } from "./utils/auth";
-import LoginScreen from "./components/LoginScreen";
+import {
+  TRELLO_API_KEY,
+  authorizeWithTrello,
+  getStoredToken,
+  storeToken,
+} from "./utils/auth";
 import StepHeader from "./components/StepHeader";
 import ChooseTrackStep from "./components/ChooseTrackStep";
 import InsightsStep from "./components/InsightsStep";
@@ -40,33 +43,27 @@ export default function App() {
   const params = new URLSearchParams(window.location.search);
   const mode = params.get("mode");
   const initialListId = params.get("listId") || "";
-  const urlDemo = params.get("demo") === "1";
 
-  const initialDemo = useMemo(() => (urlDemo ? createDemoWorkspace() : null), [urlDemo]);
-
-  const [token, setToken] = useState(() => getStoredToken());
-  const [isDemo, setIsDemo] = useState(urlDemo);
-
-  const [loading, setLoading] = useState(() => Boolean(!urlDemo && getStoredToken()));
+  const [loading, setLoading] = useState(() =>
+    Boolean(getStoredToken() || window.TrelloPowerUp?.iframe)
+  );
   const [applying, setApplying] = useState(false);
   const [toast, setToast] = useState(null);
 
   // Workspace data
-  const [memberId, setMemberId] = useState(() => initialDemo?.me?.id || null);
-  const [boards, setBoards] = useState(() => initialDemo?.boards || []);
-  const [lists, setLists] = useState(() => initialDemo?.lists || []);
-  const [members, setMembers] = useState(() => initialDemo?.members || []);
-  const [labels, setLabels] = useState(() => initialDemo?.labels || []);
-  const [cards, setCards] = useState(() => initialDemo?.cards || []);
+  const [memberId, setMemberId] = useState(null);
+  const [boards, setBoards] = useState([]);
+  const [lists, setLists] = useState([]);
+  const [members, setMembers] = useState([]);
+  const [labels, setLabels] = useState([]);
+  const [cards, setCards] = useState([]);
 
   // Wizard state: "choose" | "insights" | "action" | "preview" | "complete"
   const [screen, setScreen] = useState("choose");
   const [selectedViewId, setSelectedViewId] = useState(
     mode === "list" && initialListId ? "inThisList" : "assigned"
   );
-  const [targetListId, setTargetListId] = useState(
-    () => initialListId || initialDemo?.lists?.[0]?.id || ""
-  );
+  const [targetListId, setTargetListId] = useState(initialListId);
   const [customViews, setCustomViews] = useState([]);
 
   const [selectedCardIds, setSelectedCardIds] = useState([]);
@@ -89,23 +86,85 @@ export default function App() {
     setTimeout(() => setToast(null), 3200);
   }
 
-  const loadDemoData = useCallback(() => {
-    const demo = createDemoWorkspace();
-    setMemberId(demo.me.id);
-    setBoards(demo.boards);
-    setLists(demo.lists);
-    setMembers(demo.members);
-    setLabels(demo.labels);
-    setCards(demo.cards);
-    if (!targetListId && demo.lists[0]) {
-      setTargetListId(demo.lists[0].id);
-    }
-    setIsDemo(true);
-  }, [targetListId]);
+  const fetchFromPowerUpContext = useCallback(async (t) => {
+    const [me, board, boardLists, boardCards] = await Promise.all([
+      t.member("id", "fullName", "username", "initials").catch(() => null),
+      t.board("id", "name", "members", "labels").catch(() => null),
+      t.lists("id", "name").catch(() => []),
+      t
+        .cards(
+          "id",
+          "name",
+          "idList",
+          "members",
+          "labels",
+          "due",
+          "dueComplete",
+          "dateLastActivity",
+          "closed",
+          "url"
+        )
+        .catch(() => []),
+    ]);
 
-  const fetchWorkspacePayload = useCallback(async (activeToken) => {
-    const key = TRELLO_API_KEY;
+    if (!board) {
+      return {
+        memberId: me?.id || null,
+        boards: [],
+        cards: [],
+        lists: [],
+        members: [],
+        labels: [],
+      };
+    }
+
+    const normalizedLists = (boardLists || []).map((l) => ({
+      ...l,
+      idBoard: board.id,
+    }));
+
+    const normalizedCards = (boardCards || [])
+      .filter((c) => !c.closed)
+      .map((c) => ({
+        ...c,
+        idBoard: board.id,
+        idMembers: c.idMembers || (c.members ? c.members.map((m) => m.id) : []),
+        idLabels: c.idLabels || (c.labels ? c.labels.map((l) => l.id) : []),
+      }));
+
+    return {
+      memberId: me?.id || null,
+      boards: [{ id: board.id, name: board.name }],
+      cards: normalizedCards,
+      lists: normalizedLists,
+      members: board.members || [],
+      labels: (board.labels || []).map((l) => ({ ...l, idBoard: board.id })),
+    };
+  }, []);
+
+  const fetchWorkspacePayload = useCallback(async () => {
     const t = window.TrelloPowerUp?.iframe?.();
+    let activeToken = getStoredToken();
+    if (!activeToken && t?.get) {
+      activeToken = await t.get("member", "private", "token").catch(() => null);
+      if (activeToken) storeToken(activeToken);
+    }
+
+    if (!activeToken) {
+      if (t) {
+        return fetchFromPowerUpContext(t);
+      }
+      return {
+        memberId: null,
+        boards: [],
+        cards: [],
+        lists: [],
+        members: [],
+        labels: [],
+      };
+    }
+
+    const key = TRELLO_API_KEY;
     const contextBoardId = t
       ? (await t.board("id")).id
       : new URLSearchParams(window.location.search).get("boardId");
@@ -128,6 +187,7 @@ export default function App() {
     }
 
     if (boardsToLoad.length === 0) {
+      if (t) return fetchFromPowerUpContext(t);
       return {
         memberId: me?.id || null,
         boards: [],
@@ -175,7 +235,7 @@ export default function App() {
       members: Array.from(memberDedup.values()),
       labels: Array.from(labelDedup.values()),
     };
-  }, []);
+  }, [fetchFromPowerUpContext]);
 
   const applyWorkspacePayload = useCallback((payload) => {
     setMemberId(payload.memberId);
@@ -190,9 +250,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (isDemo || !token) return undefined;
     let cancelled = false;
-    fetchWorkspacePayload(token)
+    fetchWorkspacePayload()
       .then((payload) => {
         if (!cancelled) applyWorkspacePayload(payload);
       })
@@ -208,7 +267,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [token, isDemo, fetchWorkspacePayload, applyWorkspacePayload]);
+  }, [fetchWorkspacePayload, applyWorkspacePayload]);
 
   // Lookup maps
   const boardMap = useMemo(() => {
@@ -269,21 +328,6 @@ export default function App() {
     [cards, selectedCardIds]
   );
 
-  if (!token && !isDemo) {
-    return (
-      <LoginScreen
-        onAuth={async (t) => {
-          storeToken(t);
-          setLoading(true);
-          setToken(t);
-          const trello = window.TrelloPowerUp?.iframe?.();
-          if (trello) await trello.set("member", "private", "token", t);
-        }}
-        onTryDemo={() => loadDemoData()}
-      />
-    );
-  }
-
   function handleCloseApp() {
     const t = window.TrelloPowerUp?.iframe?.();
     if (t?.closeModal) {
@@ -335,55 +379,64 @@ export default function App() {
     const affectedIds = new Set(selectedCards.map((c) => c.id));
 
     try {
-      if (!isDemo) {
-        const key = TRELLO_API_KEY;
-        const activeToken = getStoredToken();
-
-        await Promise.all(
-          selectedCards.map((card) => {
-            if (actionType === "archive") {
-              return archiveCard(key, activeToken, card.id);
-            }
-            if (actionType === "assignMember") {
-              return assignMemberToCard(
-                key,
-                activeToken,
-                card.id,
-                actionConfig.memberId,
-                card.idMembers || []
-              );
-            }
-            if (actionType === "updateDue") {
-              const dueIso = new Date(`${actionConfig.dueDate}T12:00:00Z`).toISOString();
-              return updateCardDueDate(key, activeToken, card.id, dueIso);
-            }
-            if (actionType === "addLabel") {
-              return addLabelToCard(
-                key,
-                activeToken,
-                card.id,
-                actionConfig.labelId,
-                card.idLabels || []
-              );
-            }
-            if (actionType === "moveToList") {
-              const destList = listMap[actionConfig.targetListId];
-              const destBoardId =
-                destList && destList.idBoard !== card.idBoard
-                  ? destList.idBoard
-                  : null;
-              return moveCardToList(
-                key,
-                activeToken,
-                card.id,
-                actionConfig.targetListId,
-                destBoardId
-              );
-            }
-            return Promise.resolve();
-          })
-        );
+      const key = TRELLO_API_KEY;
+      const t = window.TrelloPowerUp?.iframe?.();
+      let activeToken = getStoredToken();
+      if (!activeToken && t?.get) {
+        activeToken = await t.get("member", "private", "token").catch(() => null);
       }
+      if (!activeToken) {
+        activeToken = await authorizeWithTrello();
+        storeToken(activeToken);
+        if (t?.set) {
+          await t.set("member", "private", "token", activeToken).catch(() => {});
+        }
+      }
+
+      await Promise.all(
+        selectedCards.map((card) => {
+          if (actionType === "archive") {
+            return archiveCard(key, activeToken, card.id);
+          }
+          if (actionType === "assignMember") {
+            return assignMemberToCard(
+              key,
+              activeToken,
+              card.id,
+              actionConfig.memberId,
+              card.idMembers || []
+            );
+          }
+          if (actionType === "updateDue") {
+            const dueIso = new Date(`${actionConfig.dueDate}T12:00:00Z`).toISOString();
+            return updateCardDueDate(key, activeToken, card.id, dueIso);
+          }
+          if (actionType === "addLabel") {
+            return addLabelToCard(
+              key,
+              activeToken,
+              card.id,
+              actionConfig.labelId,
+              card.idLabels || []
+            );
+          }
+          if (actionType === "moveToList") {
+            const destList = listMap[actionConfig.targetListId];
+            const destBoardId =
+              destList && destList.idBoard !== card.idBoard
+                ? destList.idBoard
+                : null;
+            return moveCardToList(
+              key,
+              activeToken,
+              card.id,
+              actionConfig.targetListId,
+              destBoardId
+            );
+          }
+          return Promise.resolve();
+        })
+      );
 
       const nowIso = new Date().toISOString();
       const targetLabel = labelMap[actionConfig.labelId];
@@ -456,7 +509,7 @@ export default function App() {
       showToast(`${selectedCards.length} card(s) updated successfully`);
     } catch (err) {
       console.error("Failed to apply cleanup changes:", err);
-      showToast("Could not apply all changes to Trello. Please retry.", "error");
+      showToast("Could not apply changes to Trello. Please retry.", "error");
     } finally {
       setApplying(false);
     }
@@ -466,13 +519,11 @@ export default function App() {
     setCleanupResult(null);
     setSelectedCardIds([]);
     setScreen("choose");
-    if (!isDemo && token) {
-      setLoading(true);
-      fetchWorkspacePayload(token)
-        .then(applyWorkspacePayload)
-        .catch(() => showToast("Failed to refresh Trello boards.", "error"))
-        .finally(() => setLoading(false));
-    }
+    setLoading(true);
+    fetchWorkspacePayload()
+      .then(applyWorkspacePayload)
+      .catch(() => showToast("Failed to refresh Trello boards.", "error"))
+      .finally(() => setLoading(false));
   }
 
   const currentStepNum =
@@ -491,7 +542,6 @@ export default function App() {
         <StepHeader
           currentStep={currentStepNum}
           isWelcome={screen === "choose"}
-          isDemo={isDemo}
           onClose={handleCloseApp}
           onStepClick={(stepNum) => {
             if (stepNum === 1) setScreen("choose");

@@ -9,16 +9,13 @@ const STEPS = [
 export default function StepHeader({
   currentStep,
   isWelcome = false,
-  isDemo = false,
   onClose,
   onStepClick,
 }) {
   return (
     <header className="bd-header">
       <div className="bd-topbar">
-        <div className="bd-topbar-left">
-          {isDemo && <span className="bd-demo-pill">Demo Preview</span>}
-        </div>
+        <div className="bd-topbar-left" />
         <div className="bd-topbar-title">
           <span>{isWelcome ? "Welcome to Board Declutter V2" : "Board Declutter V2"}</span>
           <span className="bd-title-sparkle">✨</span>
