@@ -2,7 +2,7 @@
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>Cardlytics – Connector</title>
+    <title>Board Declutter V2 – Connector</title>
     <script src="https://p.trellocdn.com/power-up.min.js"></script>
   </head>
   <body>
@@ -15,17 +15,16 @@
           "board-buttons": function (t) {
             return [
               {
-                text: "Cardlytics",
+                text: "Board Declutter V2",
                 icon: {
                   dark: BASE_URL + "/logo.png",
                   light: BASE_URL + "/logo.png",
                 },
                 callback: function (t) {
                   return t.modal({
-                    title: "Cardlytics",
+                    title: "Board Declutter V2",
                     url: BASE_URL + "/index.html?mode=board",
-                    fullscreen: false,
-                    height: 600,
+                    fullscreen: true,
                   });
                 },
               },
@@ -34,37 +33,24 @@
           "list-actions": function (t) {
             return [
               {
-                text: "Cardlytics",
+                text: "Declutter this list",
                 callback: function (t) {
                   return t.list("id").then(function (list) {
                     return t.modal({
-                      title: "Cardlytics",
+                      title: "Board Declutter V2",
                       url: BASE_URL + "/index.html?mode=list&listId=" + list.id,
-                      fullscreen: false,
-                      height: 600,
+                      fullscreen: true,
                     });
                   });
                 },
               },
             ];
           },
-          "card-back-section": function (t) {
-            return {
-              title: "Cardlytics",
-              icon: BASE_URL + "/logo.png",
-              content: {
-                type: "iframe",
-                url: t.signUrl(BASE_URL + "/index.html?view=card"),
-                height: 44,
-              },
-            };
-          },
           "on-enable": function (t) {
             return t.modal({
-              title: "Welcome to Cardlytics 👋",
+              title: "Welcome to Board Declutter V2",
               url: BASE_URL + "/index.html?mode=onboarding",
-              fullscreen: false,
-              height: 500,
+              fullscreen: true,
             });
           },
           "remove-data": function (t) {
@@ -76,20 +62,18 @@
             var token = localStorage.getItem("cardlytics_trello_token");
             return { authorized: !!token };
           },
-
           "show-authorization": function (t) {
             return t.modal({
-              title: "Connect Cardlytics",
+              title: "Connect Board Declutter V2",
               url: BASE_URL + "/index.html?mode=auth",
-              fullscreen: false,
-              height: 500,
+              fullscreen: true,
             });
           },
         },
         {
           appKey: KEY,
-          appName: "Cardlytics",
-        },
+          appName: "Board Declutter V2",
+        }
       );
     </script>
   </body>

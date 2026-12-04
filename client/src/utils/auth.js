@@ -1,4 +1,5 @@
-export const TRELLO_API_KEY = import.meta.env.VITE_TRELLO_API_KEY;
+export const TRELLO_API_KEY =
+  import.meta.env.VITE_TRELLO_API_KEY || "0919ce148a7f8507be8f698a755ffeda";
 
 // ✅ Hardcoded — window.location.origin is unreliable inside Trello iframes
 export const AUTH_CALLBACK_URL =
@@ -54,7 +55,9 @@ export function authorizeWithTrello() {
           storeToken(data.token);
           resolve(data.token);
         }
-      } catch (e) {}
+      } catch {
+        // Ignore malformed postMessage payloads
+      }
     };
 
     window.addEventListener("message", handler);
@@ -77,7 +80,7 @@ export function authorizeWithTrello() {
             resolve(token);
           }
         }
-      } catch (e) {
+      } catch {
         // Ignore cross-origin errors
       }
     }, 500);

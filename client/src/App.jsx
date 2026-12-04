@@ -1,1312 +1,711 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import {
+  getMemberMe,
+  getMemberBoards,
+  getBoard,
   getBoardCards,
-  computeStats,
-  computeDetailStats,
-  getMemberId,
-  getMemberDetails,
-  getListCards,
   getBoardLists,
-  createCard,
-  createList,
+  getBoardMembers,
+  getBoardLabels,
+  archiveCard,
+  assignMemberToCard,
+  updateCardDueDate,
+  addLabelToCard,
+  moveCardToList,
 } from "./trello";
-import { CustomizeFlow } from "./CustomizeModal";
-import LoginScreen from "./components/LoginScreen";
 import {
-  TRELLO_API_KEY,
-  getStoredToken,
-  storeToken,
-} from "./utils/auth";
-import SubscriptionModal from "./components/SubscriptionModal";
-import { fetchSubscriptionStatus } from "./utils/api";
+  CLEANUP_ACTIONS,
+  computeBoardHealthMetrics,
+  computeViewCounts,
+  createDemoWorkspace,
+  filterCardsByView,
+  formatDueDate,
+} from "./utils/declutter";
+import { TRELLO_API_KEY, getStoredToken, storeToken } from "./utils/auth";
+import LoginScreen from "./components/LoginScreen";
+import StepHeader from "./components/StepHeader";
+import ChooseTrackStep from "./components/ChooseTrackStep";
+import InsightsStep from "./components/InsightsStep";
+import CleanupActionStep from "./components/CleanupActionStep";
+import PreviewChangesStep from "./components/PreviewChangesStep";
+import CleanupCompleteStep from "./components/CleanupCompleteStep";
+import {
+  ContactModal,
+  CustomViewModal,
+  PreviewViewModal,
+} from "./components/Modals";
 import "./index.css";
 
-const TRELLO_BASE = "https://api.trello.com/1";
-
-// ─── TRELLO LABEL COLOR MAP ───────────────────────────────────────────────────
-const LABEL_COLORS = {
-  red: "#ff5252",
-  orange: "#ff9800",
-  yellow: "#f9c74f",
-  green: "#4caf50",
-  blue: "#4ea1ff",
-  purple: "#ab47bc",
-  pink: "#f06292",
-  sky: "#29b6f6",
-  lime: "#a3e635",
-  black: "#555",
-  null: "#888",
-  none: "#888",
-};
-
-const MEMBER_AVATAR_COLORS = [
-  "#e85d2e",
-  "#2e7de8",
-  "#7e4de8",
-  "#e84e8a",
-  "#2ec4b6",
-  "#e8a62e",
-  "#4caf50",
-];
-function memberColor(id) {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++)
-    hash = id.charCodeAt(i) + ((hash << 5) - hash);
-  return MEMBER_AVATAR_COLORS[Math.abs(hash) % MEMBER_AVATAR_COLORS.length];
-}
-
-function formatDate(dateStr) {
-  if (!dateStr) return "—";
-  const d = new Date(dateStr);
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
-function cardCreatedDate(cardId) {
-  const ts = parseInt(cardId.substring(0, 8), 16) * 1000;
-  return new Date(ts);
-}
-
-const isTrackerCard = (name) => {
-  const lower = name.toLowerCase();
-  return [
-    "assigned to me",
-    "due this week",
-    "overdue cards",
-    "unassigned cards",
-    "cards with a label",
-    "stale cards",
-    "created today",
-    "cards in list",
-  ].some((p) => lower.includes(p));
-};
-
-const isTrackerCardDisplay = (name) => {
-  const lower = name.toLowerCase();
-  const PREFIXES = [
-    "📌 assigned to me",
-    "📅 due this week",
-    "⚠️ overdue cards",
-    "👤 unassigned cards",
-    "🏷️ cards with label",
-    "💤 stale cards",
-    "✨ created today",
-    "📋 cards in list",
-  ];
-  return PREFIXES.some((p) => lower.startsWith(p.toLowerCase()));
-};
-
-const STAT_LABELS = {
-  assigned: "Assigned to Me",
-  dueThisWeek: "Due This Week",
-  overdue: "Overdue Cards",
-  unassigned: "Unassigned Cards",
-  withLabel: "Cards With Label",
-  stale: "Stale Cards",
-  createdToday: "Created Today",
-  cardsInList: "Cards in List",
-  all: "All Cards",
-};
-
-// ─── Default stat config (cover colors + card names) ─────────────────────────
-const DEFAULT_STAT_CONFIG = {
-  assigned: { name: "📌 Assigned to Me", cover: "blue" },
-  dueThisWeek: { name: "📅 Due This Week", cover: "yellow" },
-  overdue: { name: "⚠️ Overdue Cards", cover: "red" },
-  unassigned: { name: "👤 Unassigned Cards", cover: "purple" },
-  withLabel: { name: "🏷️ Cards With Label", cover: "orange" },
-  stale: { name: "💤 Stale Cards", cover: "black" },
-  createdToday: { name: "✨ Created Today", cover: "green" },
-  cardsInList: { name: "📋 Cards in List", cover: "sky" },
-};
-
-// ─── TOAST ───────────────────────────────────────────────────────────────────
-function Toast({ toast }) {
-  if (!toast) return null;
-  return (
-    <div className={`toast toast-${toast.type}`}>
-      <span className="toast-icon">
-        {toast.type === "success" ? "✅" : "❌"}
-      </span>
-      <span className="toast-msg">{toast.message}</span>
-    </div>
-  );
-}
-
-const TRACKER_PREFIXES = [
-  "📌 Assigned to Me",
-  "📅 Due This Week",
-  "⚠️ Overdue Cards",
-  "👤 Unassigned Cards",
-  "🏷️ Cards With Label",
-  "💤 Stale Cards",
-  "✨ Created Today",
-  "📋 Cards in List",
-];
-
-// ─── CARD BACK VIEW ──────────────────────────────────────────────────────────
-function CardBackView() {
-  const t = window.TrelloPowerUp?.iframe?.();
-  const [isTracker, setIsTracker] = useState(false);
-
-  useEffect(() => {
-    if (!t) return;
-    t.card("name", "idList", "desc").then((card) => {
-      const matchesPrefix = TRACKER_PREFIXES.some((p) =>
-        card.name.toLowerCase().startsWith(p.toLowerCase()),
-      );
-      const hasMetaTag = /\[_\]: cardlytics:mode:/.test(card.desc || "");
-
-      if (matchesPrefix || hasMetaTag) {
-        setIsTracker(true);
-        return;
-      }
-
-      t.board("id").then((board) => {
-        const key = TRELLO_API_KEY;
-        const token = getStoredToken();
-        fetch(
-          `${TRELLO_BASE}/boards/${board.id}/lists?key=${key}&token=${token}&fields=id,name`,
-        )
-          .then((r) => r.json())
-          .then((lists) => {
-            const cardlyticsListIds = lists
-              .filter((l) => l.name.toLowerCase() === "cardlytics")
-              .map((l) => l.id);
-            setIsTracker(cardlyticsListIds.includes(card.idList));
-          })
-          .catch(() => setIsTracker(false));
-      });
-    });
-  }, []);
-
-  function handleOpenDetails() {
-    if (!t) return;
-    t.card("id", "idList", "name", "desc").then((card) => {
-      const statMatch = card.desc?.match(
-        /\[_\]: cardlytics:mode:(board|list)(?::listId:([a-f0-9]+))?:statType:(\w+)/,
-      );
-
-      let statType = "all";
-      let cardMode = "board";
-      let resolvedListId = card.idList;
-
-      if (statMatch) {
-        cardMode = statMatch[1];
-        resolvedListId = statMatch[2] || card.idList;
-        statType = statMatch[3];
-      } else {
-        const nameMap = [
-          { prefix: "📌 Assigned to Me", type: "assigned" },
-          { prefix: "📅 Due This Week", type: "dueThisWeek" },
-          { prefix: "⚠ Overdue Cards", type: "overdue" },
-          { prefix: "👤 Unassigned Cards", type: "unassigned" },
-          { prefix: "🏷 Cards With Label", type: "withLabel" },
-          { prefix: "💤 Stale Cards", type: "stale" },
-          { prefix: "✨ Created Today", type: "createdToday" },
-          { prefix: "📋 Cards in List", type: "cardsInList" },
-        ];
-        statType =
-          nameMap.find((m) =>
-            card.name.toLowerCase().startsWith(m.prefix.toLowerCase()),
-          )?.type || "all";
-
-        const metaMatch = card.desc?.match(
-          /\[_\]: cardlytics:mode:(board|list)(?::listId:([a-f0-9]+))?/,
-        );
-        cardMode = metaMatch ? metaMatch[1] : "board";
-        resolvedListId = metaMatch ? metaMatch[2] || card.idList : card.idList;
-      }
-
-      t.board("id").then((board) => {
-        t.modal({
-          title: "Cardlytics",
-          url: `./index.html?view=card-details&listId=${resolvedListId}&boardId=${board.id}&statType=${statType}&mode=${cardMode}`,
-          fullscreen: true,
-        });
-      });
-    });
-  }
-
-  function handleStartTracking() {
-    if (!t) return;
-    t.board("id").then((board) => {
-      t.modal({
-        title: "Cardlytics",
-        url: `./index.html?boardId=${board.id}`,
-        fullscreen: false,
-        width: 740,
-        height: 600,
-      });
-    });
-  }
-
-  return (
-    <div
-      className="cb-root"
-      style={{ justifyContent: "space-between", alignItems: "center", gap: 10 }}
-    >
-      <span style={{ fontWeight: 600, fontSize: 13, color: "#e0e0e0" }}>
-        Cardlytics
-      </span>
-      {isTracker ? (
-        <button
-          className="cb-btn-primary"
-          style={{ width: "auto", padding: "7px 16px", flexShrink: 0 }}
-          onClick={handleOpenDetails}
-        >
-          View Details
-        </button>
-      ) : (
-        <button
-          className="cb-btn-primary"
-          style={{
-            width: "auto",
-            padding: "7px 16px",
-            flexShrink: 0,
-            background: "#0052cc",
-          }}
-          onClick={handleStartTracking}
-        >
-          Start Tracking
-        </button>
-      )}
-    </div>
-  );
-}
-
-// ─── CARD DETAILS VIEW ────────────────────────────────────────────────────────
-function CardDetailsView() {
-  const params = new URLSearchParams(window.location.search);
-  const listId = params.get("listId");
-  const boardId = params.get("boardId");
-  const statType = params.get("statType") || "all";
-  const mode = params.get("mode") || "board";
-
-  const [cards, setCards] = useState([]);
-  const [listName, setListName] = useState("List");
-  const [boardName, setBoardName] = useState("Board");
-  const [listMap, setListMap] = useState({});
-  const [detailStats, setDetailStats] = useState({
-    labelCounts: {},
-    dueThisWeek: 0,
-    withLabel: 0,
-    total: 0,
-  });
-  const [fullStats, setFullStats] = useState({
-    assigned: 0,
-    dueThisWeek: 0,
-    overdue: 0,
-    unassigned: 0,
-    withLabel: 0,
-    stale: 0,
-    createdToday: 0,
-  });
-  const [memberMap, setMemberMap] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState("table");
-  const [search, setSearch] = useState("");
-  const [sortCol, setSortCol] = useState("name");
-  const [sortAsc, setSortAsc] = useState(true);
-
-  const key = TRELLO_API_KEY;
-  const token = getStoredToken();
-
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
-      try {
-        const isListScoped = mode === "list" || statType === "cardsInList";
-        let allCards;
-        if (isListScoped && listId) {
-          allCards = await getListCards(key, token, listId);
-        } else if (boardId) {
-          allCards = await getBoardCards(key, token, boardId);
-        } else if (listId) {
-          allCards = await getListCards(key, token, listId);
-        } else {
-          allCards = [];
-        }
-
-        const mid = await getMemberId(key, token);
-        const allBoardLists = await getBoardLists(key, token, boardId);
-        const cardlyticsListIds = allBoardLists
-          .filter((l) => l.name.toLowerCase() === "cardlytics")
-          .map((l) => l.id);
-
-        allCards = allCards.filter(
-          (c) =>
-            !isTrackerCardDisplay(c.name) &&
-            !cardlyticsListIds.includes(c.idList),
-        );
-        const now = new Date();
-        const weekFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-        const fourteenAgo = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
-        const todayStart = new Date(now);
-        todayStart.setHours(0, 0, 0, 0);
-
-        const filterMap = {
-          assigned: (c) => c.idMembers?.includes(mid),
-          dueThisWeek: (c) =>
-            c.due && new Date(c.due) >= now && new Date(c.due) <= weekFromNow,
-          overdue: (c) => c.due && new Date(c.due) < now && !c.dueComplete,
-          unassigned: (c) => !c.idMembers || c.idMembers.length === 0,
-          withLabel: (c) => c.labels?.length > 0,
-          stale: (c) =>
-            c.dateLastActivity && new Date(c.dateLastActivity) < fourteenAgo,
-          createdToday: (c) => cardCreatedDate(c.id) >= todayStart,
-          cardsInList: () => true,
-          all: () => true,
-        };
-
-        const fn = filterMap[statType] || (() => true);
-        const filteredCards = allCards
-          .filter((c) => !isTrackerCard(c.name))
-          .filter(fn);
-
-        setCards(filteredCards);
-        setDetailStats(computeDetailStats(filteredCards));
-
-        const computed = computeStats(
-          allCards.filter((c) => !isTrackerCard(c.name)),
-          mid,
-        );
-        computed.cardsInList = isListScoped
-          ? allCards.filter((c) => !isTrackerCard(c.name)).length
-          : 0;
-        setFullStats(computed);
-
-        if (listId) {
-          const listRes = await fetch(
-            `${TRELLO_BASE}/lists/${listId}?key=${key}&token=${token}&fields=name,idBoard`,
-          );
-          if (listRes.ok) {
-            const listData = await listRes.json();
-            setListName(listData.name);
-            const resolvedBoardId = boardId || listData.idBoard;
-            const boardRes = await fetch(
-              `${TRELLO_BASE}/boards/${resolvedBoardId}?key=${key}&token=${token}&fields=name`,
-            );
-            if (boardRes.ok) setBoardName((await boardRes.json()).name);
-          }
-        } else if (boardId) {
-          const boardRes = await fetch(
-            `${TRELLO_BASE}/boards/${boardId}?key=${key}&token=${token}&fields=name`,
-          );
-          if (boardRes.ok) setBoardName((await boardRes.json()).name);
-        }
-
-        const boardLists = await getBoardLists(key, token, boardId);
-        const lmap = {};
-        boardLists.forEach((l) => (lmap[l.id] = l.name));
-        setListMap(lmap);
-
-        const allMemberIds = [
-          ...new Set(filteredCards.flatMap((c) => c.idMembers || [])),
-        ];
-        const details = {};
-        await Promise.all(
-          allMemberIds.map(async (id) => {
-            const m = await getMemberDetails(key, token, id);
-            if (m) details[id] = m;
-          }),
-        );
-        setMemberMap(details);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
-  }, [listId, boardId, statType]);
-
-  const filtered = cards
-    .filter((c) => c.name.toLowerCase().includes(search.toLowerCase()))
-    .sort((a, b) => {
-      let va, vb;
-      if (sortCol === "name") {
-        va = a.name;
-        vb = b.name;
-      } else if (sortCol === "due") {
-        va = a.due || "";
-        vb = b.due || "";
-      } else if (sortCol === "created") {
-        va = cardCreatedDate(a.id).getTime();
-        vb = cardCreatedDate(b.id).getTime();
-      } else if (sortCol === "modified") {
-        va = a.dateLastActivity || "";
-        vb = b.dateLastActivity || "";
-      } else {
-        va = "";
-        vb = "";
-      }
-      if (va < vb) return sortAsc ? -1 : 1;
-      if (va > vb) return sortAsc ? 1 : -1;
-      return 0;
-    });
-
-  function handleSort(col) {
-    if (sortCol === col) setSortAsc((s) => !s);
-    else {
-      setSortCol(col);
-      setSortAsc(true);
-    }
-  }
-
-  function SortArrow({ col }) {
-    if (sortCol !== col)
-      return <span style={{ color: "#444", marginLeft: 3 }}>↕</span>;
-    return (
-      <span style={{ color: "#4ea1ff", marginLeft: 3 }}>
-        {sortAsc ? "↑" : "↓"}
-      </span>
-    );
-  }
-
-  function DueChip({ due, dueComplete }) {
-    if (!due) return <span style={{ color: "#555" }}>—</span>;
-    const now = new Date();
-    const d = new Date(due);
-    const cls = dueComplete ? "done" : d < now ? "overdue" : "upcoming";
-    return <span className={`cb-due ${cls}`}>{formatDate(due)}</span>;
-  }
-
-  if (loading) {
-    return (
-      <div
-        style={{
-          width: "100%",
-          height: "100%",
-          background: "#1a1a1a",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          fontFamily: "'DM Sans', sans-serif",
-          gap: 10,
-          color: "#666",
-          fontSize: 13,
-        }}
-      >
-        <div className="cb-spinner" />
-        <span>Loading...</span>
-      </div>
-    );
-  }
-
-  const isListScoped = mode === "list" || statType === "cardsInList";
-  const leftStats = [
-    { value: detailStats.total, label: "In this view", accent: "#4caf50" },
-    { value: fullStats.assigned, label: "Assigned to me", accent: "#4ea1ff" },
-    { value: fullStats.dueThisWeek, label: "Due this week", accent: "#f9c74f" },
-    { value: fullStats.overdue, label: "Overdue cards", accent: "#ff5252" },
-    { value: fullStats.unassigned, label: "Unassigned cards", accent: "#ab47bc" },
-    { value: fullStats.withLabel, label: "Cards with a label", accent: "#ff9800" },
-    { value: fullStats.stale, label: "Stale (14+ days inactive)", accent: "#888" },
-    { value: fullStats.createdToday, label: "Created today", accent: "#2ec4b6" },
-  ];
-
-  return (
-    <div className="cd-root">
-      <div className="cd-left">
-        <div className="cd-list-label">
-          {isListScoped ? listName : boardName}
-        </div>
-        {leftStats.map((s, i) => (
-          <div
-            key={i}
-            className="cd-stat-card"
-            style={{ borderLeft: `3px solid ${s.accent}` }}
-          >
-            <div
-              className="cd-stat-num"
-              style={{ color: s.value > 0 ? s.accent : "#666" }}
-            >
-              {s.value}
-            </div>
-            <div className="cd-stat-lbl">{s.label}</div>
-          </div>
-        ))}
-        <div className="add-filter-card" style={{ marginTop: 4 }}>
-          + Add filter
-        </div>
-      </div>
-
-      <div className="cd-right">
-        <div className="cd-banner">
-          <div className="cd-banner-count">{detailStats.total}</div>
-          <div>
-            <div className="cd-banner-title">
-              {STAT_LABELS[statType] || "Cards"}
-            </div>
-            <div className="cd-banner-sub">
-              {isListScoped ? `In list: ${listName}` : `Board: ${boardName}`}
-            </div>
-          </div>
-        </div>
-
-        <div className="cd-tabs">
-          {["table", "metrics", "history", "alerts"].map((tab) => (
-            <div
-              key={tab}
-              className={`cd-tab ${activeTab === tab ? "active" : ""}`}
-              onClick={() => setActiveTab(tab)}
-            >
-              {tab.charAt(0).toUpperCase() + tab.slice(1)}
-              {tab === "table" && (
-                <span className="cd-tab-count">{detailStats.total}</span>
-              )}
-            </div>
-          ))}
-        </div>
-
-        <div className="cd-toolbar">
-          <span className="cd-toolbar-label">Active filters</span>
-          <div className="cd-filter-pill">
-            <span className="pill-key">Board</span>
-            <span className="pill-sep">is</span>
-            <span className="pill-val blue">{boardName}</span>
-          </div>
-          {isListScoped && (
-            <div className="cd-filter-pill">
-              <span className="pill-key">List</span>
-              <span className="pill-sep">is</span>
-              <span className="pill-val teal">{listName}</span>
-            </div>
-          )}
-          <div className="cd-toolbar-actions">
-            <button className="cd-action-btn">✏ Edit filters</button>
-            <button className="cd-action-btn">⊡ Clone</button>
-          </div>
-        </div>
-
-        <div
-          className="cd-toolbar"
-          style={{ borderTop: "none", paddingTop: 6 }}
-        >
-          <div className="cd-search">
-            <span style={{ color: "#555", fontSize: 13 }}>🔍</span>
-            <input
-              type="text"
-              placeholder="Search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="cd-search-input"
-            />
-          </div>
-          <button className="cd-action-btn">Columns</button>
-          <button className="cd-action-btn">Export</button>
-        </div>
-
-        <div className="cd-created-by">
-          <div className="cd-mini-avatar" style={{ background: "#e85d2e" }}>
-            SR
-          </div>
-          <span>Created by</span>
-          <span className="cd-created-name">Cardlytics</span>
-        </div>
-
-        {activeTab === "table" && (
-          <div className="cd-table-wrap">
-            <table className="cd-table">
-              <thead>
-                <tr>
-                  <th onClick={() => handleSort("name")}>
-                    Name <SortArrow col="name" />
-                  </th>
-                  <th>Assigned</th>
-                  <th>Board</th>
-                  <th>Done</th>
-                  <th onClick={() => handleSort("created")}>
-                    Created <SortArrow col="created" />
-                  </th>
-                  <th onClick={() => handleSort("due")}>
-                    Due <SortArrow col="due" />
-                  </th>
-                  <th onClick={() => handleSort("modified")}>
-                    Last Modified <SortArrow col="modified" />
-                  </th>
-                  <th>List</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.length === 0 && (
-                  <tr>
-                    <td
-                      colSpan={8}
-                      style={{
-                        textAlign: "center",
-                        color: "#555",
-                        padding: "20px",
-                      }}
-                    >
-                      No cards found
-                    </td>
-                  </tr>
-                )}
-                {filtered.map((card) => (
-                  <tr key={card.id}>
-                    <td className="td-name">
-                      {card.labels?.length > 0 && (
-                        <span
-                          style={{
-                            display: "inline-flex",
-                            gap: 3,
-                            marginRight: 6,
-                          }}
-                        >
-                          {card.labels.map((lbl, i) => (
-                            <span
-                              key={i}
-                              style={{
-                                width: 10,
-                                height: 10,
-                                borderRadius: 2,
-                                background: LABEL_COLORS[lbl.color] || "#888",
-                                display: "inline-block",
-                                verticalAlign: "middle",
-                              }}
-                            />
-                          ))}
-                        </span>
-                      )}
-                      {card.name}
-                    </td>
-                    <td>
-                      {card.idMembers?.length > 0 ? (
-                        <div style={{ display: "flex", gap: 3 }}>
-                          {card.idMembers.map((mid) => {
-                            const m = memberMap[mid];
-                            return (
-                              <div
-                                key={mid}
-                                className="cd-mini-avatar"
-                                style={{ background: memberColor(mid) }}
-                              >
-                                {m?.initials || mid.slice(0, 2).toUpperCase()}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <span style={{ color: "#555" }}>—</span>
-                      )}
-                    </td>
-                    <td className="td-board">● {boardName}</td>
-                    <td>
-                      <span
-                        style={{
-                          width: 14,
-                          height: 14,
-                          border: "1px solid #444",
-                          borderRadius: 3,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          background: card.dueComplete
-                            ? "#0a3d0a"
-                            : "transparent",
-                        }}
-                      >
-                        {card.dueComplete && (
-                          <span style={{ color: "#4caf50", fontSize: 10 }}>
-                            ✓
-                          </span>
-                        )}
-                      </span>
-                    </td>
-                    <td className="td-date">
-                      {formatDate(cardCreatedDate(card.id).toISOString())}
-                    </td>
-                    <td>
-                      <DueChip due={card.due} dueComplete={card.dueComplete} />
-                    </td>
-                    <td className="td-date">
-                      {formatDate(card.dateLastActivity)}
-                    </td>
-                    <td>
-                      <span className="td-list-tag">
-                        {listMap[card.idList] || listName}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {activeTab !== "table" && (
-          <div
-            style={{
-              flex: 1,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#555",
-              fontSize: 13,
-            }}
-          >
-            {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} — coming
-            soon
-          </div>
-        )}
-
-        <div className="cd-bottom-nav">
-          <button className="cd-nav-btn">📥 Inbox</button>
-          <button className="cd-nav-btn">📅 Planner</button>
-          <button className="cd-nav-btn active">⊞ Board</button>
-          <button className="cd-nav-btn switch">⇄ Switch boards</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── Generate a cover image with the big number overlaid ──────────────────────
-const COVER_BG_COLORS = {
-  blue: "#1565c0",
-  yellow: "#f57f17",
-  red: "#b71c1c",
-  purple: "#6a1b9a",
-  orange: "#e65100",
-  green: "#1b5e20",
-  black: "#212121",
-  sky: "#0277bd",
-};
-
-function generateStatCoverImage(count, colorName, bgImageDataUrl = null) {
-  return new Promise((resolve) => {
-    const W = 800,
-      H = 320;
-    const canvas = document.createElement("canvas");
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext("2d");
-
-    function drawNumber() {
-      ctx.fillStyle = "rgba(0,0,0,0.45)";
-      ctx.fillRect(0, 0, W, H);
-
-      const numStr = String(count);
-      const fontSize = numStr.length > 3 ? 90 : numStr.length > 2 ? 110 : 130;
-      ctx.font = `900 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-      ctx.fillStyle = "rgba(255,255,255,0.95)";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.shadowColor = "rgba(0,0,0,0.5)";
-      ctx.shadowBlur = 28;
-      ctx.fillText(numStr, W / 2, H / 2);
-
-      resolve(canvas.toDataURL("image/jpeg", 0.92));
-    }
-
-    if (bgImageDataUrl) {
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.max(W / img.width, H / img.height);
-        const sw = img.width * scale,
-          sh = img.height * scale;
-        ctx.drawImage(img, (W - sw) / 2, (H - sh) / 2, sw, sh);
-        drawNumber();
-      };
-      img.onerror = () => {
-        ctx.fillStyle = COVER_BG_COLORS[colorName] || "#1565c0";
-        ctx.fillRect(0, 0, W, H);
-        drawNumber();
-      };
-      img.src = bgImageDataUrl;
-    } else {
-      const bg = COVER_BG_COLORS[colorName] || "#1565c0";
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, W, H);
-      const grad = ctx.createLinearGradient(0, 0, W, H);
-      grad.addColorStop(0, "rgba(255,255,255,0.07)");
-      grad.addColorStop(1, "rgba(0,0,0,0.25)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
-      drawNumber();
-    }
-  });
-}
-
-// ─── MAIN APP ────────────────────────────────────────────────────────────────
 export default function App() {
   const params = new URLSearchParams(window.location.search);
   const mode = params.get("mode");
-  const view = params.get("view");
-  const listId = params.get("listId");
-  const [showSubscription, setShowSubscription] = useState(false);
-   const [knownPlan, setKnownPlan] = useState(null);
+  const initialListId = params.get("listId") || "";
+  const urlDemo = params.get("demo") === "1";
 
-   
+  const initialDemo = useMemo(() => (urlDemo ? createDemoWorkspace() : null), [urlDemo]);
 
   const [token, setToken] = useState(() => getStoredToken());
+  const [isDemo, setIsDemo] = useState(urlDemo);
 
-  const [stats, setStats] = useState({
-    assigned: 0,
-    dueThisWeek: 0,
-    overdue: 0,
-    unassigned: 0,
-    withLabel: 0,
-    stale: 0,
-    createdToday: 0,
-    cardsInList: 0,
-  });
-  const [selectedStats, setSelectedStats] = useState([]);
-  const [lastUpdated, setLastUpdated] = useState(
-    new Date().toLocaleTimeString(),
-  );
-  const [lists, setLists] = useState([]);
-  const [selectedListId, setSelectedListId] = useState("");
-  const [selectedListCount, setSelectedListCount] = useState(null);
-  const [trackingListName, setTrackingListName] = useState("");
+  const [loading, setLoading] = useState(() => Boolean(!urlDemo && getStoredToken()));
+  const [applying, setApplying] = useState(false);
   const [toast, setToast] = useState(null);
-  const [memberFullName, setMemberFullName] = useState("");
 
-  const [showCustomize, setShowCustomize] = useState(false);
-  const [customizeStat, setCustomizeStat] = useState(null);
-  const [cardConfig, setCardConfig] = useState({});
+  // Workspace data
+  const [memberId, setMemberId] = useState(() => initialDemo?.me?.id || null);
+  const [boards, setBoards] = useState(() => initialDemo?.boards || []);
+  const [lists, setLists] = useState(() => initialDemo?.lists || []);
+  const [members, setMembers] = useState(() => initialDemo?.members || []);
+  const [labels, setLabels] = useState(() => initialDemo?.labels || []);
+  const [cards, setCards] = useState(() => initialDemo?.cards || []);
+
+  // Wizard state: "choose" | "insights" | "action" | "preview" | "complete"
+  const [screen, setScreen] = useState("choose");
+  const [selectedViewId, setSelectedViewId] = useState(
+    mode === "list" && initialListId ? "inThisList" : "assigned"
+  );
+  const [targetListId, setTargetListId] = useState(
+    () => initialListId || initialDemo?.lists?.[0]?.id || ""
+  );
+  const [customViews, setCustomViews] = useState([]);
+
+  const [selectedCardIds, setSelectedCardIds] = useState([]);
+  const [actionType, setActionType] = useState("archive");
+  const [actionConfig, setActionConfig] = useState({
+    memberId: "",
+    dueDate: "",
+    labelId: "",
+    targetListId: "",
+  });
+  const [cleanupResult, setCleanupResult] = useState(null);
+
+  // Modals
+  const [previewModalViewId, setPreviewModalViewId] = useState(null);
+  const [showCustomModal, setShowCustomModal] = useState(false);
+  const [showContactModal, setShowContactModal] = useState(false);
+
+  function showToast(message, type = "success") {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3200);
+  }
+
+  const loadDemoData = useCallback(() => {
+    const demo = createDemoWorkspace();
+    setMemberId(demo.me.id);
+    setBoards(demo.boards);
+    setLists(demo.lists);
+    setMembers(demo.members);
+    setLabels(demo.labels);
+    setCards(demo.cards);
+    if (!targetListId && demo.lists[0]) {
+      setTargetListId(demo.lists[0].id);
+    }
+    setIsDemo(true);
+  }, [targetListId]);
+
+  const fetchWorkspacePayload = useCallback(async (activeToken) => {
+    const key = TRELLO_API_KEY;
+    const t = window.TrelloPowerUp?.iframe?.();
+    const contextBoardId = t
+      ? (await t.board("id")).id
+      : new URLSearchParams(window.location.search).get("boardId");
+
+    const [me, openBoards] = await Promise.all([
+      getMemberMe(key, activeToken).catch(() => null),
+      getMemberBoards(key, activeToken).catch(() => []),
+    ]);
+
+    let boardsToLoad = openBoards.slice(0, 6);
+    if (contextBoardId && !boardsToLoad.some((b) => b.id === contextBoardId)) {
+      const currentBoard = await getBoard(key, activeToken, contextBoardId).catch(
+        () => null
+      );
+      if (currentBoard) boardsToLoad = [currentBoard, ...boardsToLoad];
+    } else if (contextBoardId) {
+      boardsToLoad.sort((a, b) =>
+        a.id === contextBoardId ? -1 : b.id === contextBoardId ? 1 : 0
+      );
+    }
+
+    if (boardsToLoad.length === 0) {
+      return {
+        memberId: me?.id || null,
+        boards: [],
+        cards: [],
+        lists: [],
+        members: [],
+        labels: [],
+      };
+    }
+
+    const boardPayloads = await Promise.all(
+      boardsToLoad.map(async (b) => {
+        const [bCards, bLists, bMembers, bLabels] = await Promise.all([
+          getBoardCards(key, activeToken, b.id).catch(() => []),
+          getBoardLists(key, activeToken, b.id).catch(() => []),
+          getBoardMembers(key, activeToken, b.id).catch(() => []),
+          getBoardLabels(key, activeToken, b.id).catch(() => []),
+        ]);
+        return { bCards, bLists, bMembers, bLabels };
+      })
+    );
+
+    const allCards = boardPayloads.flatMap((p) => p.bCards);
+    const allLists = boardPayloads.flatMap((p) => p.bLists);
+
+    const memberDedup = new Map();
+    boardPayloads.flatMap((p) => p.bMembers).forEach((m) => {
+      if (m?.id && !memberDedup.has(m.id)) memberDedup.set(m.id, m);
+    });
+
+    const labelDedup = new Map();
+    boardPayloads.flatMap((p) => p.bLabels).forEach((l) => {
+      if (l?.id && !labelDedup.has(l.id)) labelDedup.set(l.id, l);
+    });
+
+    if (t) {
+      t.set("member", "private", "cardlyticsConnected", true).catch(() => {});
+    }
+
+    return {
+      memberId: me?.id || null,
+      boards: boardsToLoad,
+      cards: allCards,
+      lists: allLists,
+      members: Array.from(memberDedup.values()),
+      labels: Array.from(labelDedup.values()),
+    };
+  }, []);
+
+  const applyWorkspacePayload = useCallback((payload) => {
+    setMemberId(payload.memberId);
+    setBoards(payload.boards);
+    setCards(payload.cards);
+    setLists(payload.lists);
+    setMembers(payload.members);
+    setLabels(payload.labels);
+    if (payload.lists.length > 0) {
+      setTargetListId((prev) => prev || payload.lists[0].id);
+    }
+  }, []);
 
   useEffect(() => {
-    if (token) fetchData();
-  }, [token]);
+    if (isDemo || !token) return undefined;
+    let cancelled = false;
+    fetchWorkspacePayload(token)
+      .then((payload) => {
+        if (!cancelled) applyWorkspacePayload(payload);
+      })
+      .catch((err) => {
+        console.error("Failed to load Trello data:", err);
+        if (!cancelled) {
+          showToast("Failed to load Trello boards. Please refresh.", "error");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, isDemo, fetchWorkspacePayload, applyWorkspacePayload]);
 
-  useEffect(() => {
-  if (token) fetchSubscriptionStatus(token).then(setKnownPlan).catch(() => {});
-}, [token]);
+  // Lookup maps
+  const boardMap = useMemo(() => {
+    const map = {};
+    boards.forEach((b) => (map[b.id] = b));
+    return map;
+  }, [boards]);
 
-  if (!token)
+  const listMap = useMemo(() => {
+    const map = {};
+    lists.forEach((l) => (map[l.id] = l));
+    return map;
+  }, [lists]);
+
+  const memberMap = useMemo(() => {
+    const map = {};
+    members.forEach((m) => (map[m.id] = m));
+    return map;
+  }, [members]);
+
+  const labelMap = useMemo(() => {
+    const map = {};
+    labels.forEach((l) => (map[l.id] = l));
+    return map;
+  }, [labels]);
+
+  const viewCounts = useMemo(
+    () =>
+      computeViewCounts(cards, {
+        memberId,
+        targetListId,
+        customViews,
+      }),
+    [cards, memberId, targetListId, customViews]
+  );
+
+  const viewCards = useMemo(
+    () =>
+      filterCardsByView(cards, selectedViewId, {
+        memberId,
+        targetListId,
+        customViews,
+      }),
+    [cards, selectedViewId, memberId, targetListId, customViews]
+  );
+
+  const previewModalCards = useMemo(() => {
+    if (!previewModalViewId) return [];
+    return filterCardsByView(cards, previewModalViewId, {
+      memberId,
+      targetListId,
+      customViews,
+    });
+  }, [cards, previewModalViewId, memberId, targetListId, customViews]);
+
+  const selectedCards = useMemo(
+    () => cards.filter((c) => selectedCardIds.includes(c.id) && !c.closed),
+    [cards, selectedCardIds]
+  );
+
+  if (!token && !isDemo) {
     return (
       <LoginScreen
         onAuth={async (t) => {
           storeToken(t);
+          setLoading(true);
           setToken(t);
           const trello = window.TrelloPowerUp?.iframe?.();
           if (trello) await trello.set("member", "private", "token", t);
         }}
+        onTryDemo={() => loadDemoData()}
       />
     );
-  if (view === "card") return <CardBackView />;
-  if (view === "card-details") return <CardDetailsView />;
-
-  function showToast(message, type = "success") {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3000);
   }
 
-  const handleStatClick = (type) =>
-    setSelectedStats((prev) =>
-      prev.includes(type) ? prev.filter((i) => i !== type) : [...prev, type],
+  function handleCloseApp() {
+    const t = window.TrelloPowerUp?.iframe?.();
+    if (t?.closeModal) {
+      t.closeModal();
+      return;
+    }
+    setScreen("choose");
+    setSelectedCardIds([]);
+  }
+
+  function handleToggleCard(cardId) {
+    setSelectedCardIds((prev) =>
+      prev.includes(cardId) ? prev.filter((id) => id !== cardId) : [...prev, cardId]
     );
-
-  async function fetchData() {
-    try {
-      const key = TRELLO_API_KEY;
-      const token = getStoredToken();
-      if (!token) return;
-      const t = window.TrelloPowerUp?.iframe?.();
-      const boardId = t
-        ? (await t.board("id")).id
-        : new URLSearchParams(window.location.search).get("boardId");
-      if (!boardId) return;
-
-      const cards =
-        mode === "list" && listId
-          ? await getListCards(key, token, listId)
-          : await getBoardCards(key, token, boardId);
-
-      const allLists = await getBoardLists(key, token, boardId);
-      const cardlyticsListIds = allLists
-        .filter((l) => l.name.toLowerCase() === "cardlytics")
-        .map((l) => l.id);
-
-      const filteredForStats = cards.filter(
-        (c) => !isTrackerCard(c.name) && !cardlyticsListIds.includes(c.idList),
-      );
-      const memberId = await getMemberId(key, token);
-
-      const trello = window.TrelloPowerUp?.iframe?.();
-      if (trello) {
-        trello
-          .set("member", "private", "cardlyticsConnected", true)
-          .catch(() => {});
-      }
-
-      if (memberId) {
-        const memberDetails = await getMemberDetails(key, token, memberId);
-        setMemberFullName(memberDetails?.fullName || "");
-      }
-
-      const computed = computeStats(filteredForStats, memberId);
-      computed.cardsInList = mode === "list" ? filteredForStats.length : 0;
-      setStats(computed);
-
-      setLastUpdated(new Date().toLocaleTimeString());
-
-      const boardLists = await getBoardLists(key, token, boardId);
-      setLists(boardLists);
-
-      if (mode === "list" && listId) {
-        const listRes = await fetch(
-          `${TRELLO_BASE}/lists/${listId}?key=${key}&token=${token}&fields=name`,
-        );
-        if (listRes.ok) setTrackingListName((await listRes.json()).name);
-      } else {
-        const existing = boardLists.find(
-          (l) => l.name.toLowerCase() === "cardlytics",
-        );
-        setTrackingListName(existing?.name || boardLists[0]?.name || "");
-      }
-    } catch (err) {
-      console.error(err);
-    }
   }
 
-  async function handleListChange(e) {
-    const id = e.target.value;
-    setSelectedListId(id);
-    if (!id) {
-      setSelectedListCount(null);
-      return;
-    }
-    const key = TRELLO_API_KEY;
-    const token = getStoredToken();
-    if (!token) return;
-    const cards = await getListCards(key, token, id);
-    setSelectedListCount(cards.filter((c) => !isTrackerCard(c.name)).length);
+  function handleToggleAllCards(visibleIds, selectAll) {
+    setSelectedCardIds((prev) => {
+      if (selectAll) {
+        const merged = new Set([...prev, ...visibleIds]);
+        return Array.from(merged);
+      }
+      return prev.filter((id) => !visibleIds.includes(id));
+    });
   }
 
-  const handleTrack = async (statsOverride, configOverride) => {
-    const statsToTrack = statsOverride ?? selectedStats;
-    const configToUse = configOverride ?? cardConfig;
+  function openInsightsForView(viewId) {
+    setSelectedViewId(viewId);
+    setSelectedCardIds([]);
+    setPreviewModalViewId(null);
+    setShowCustomModal(false);
+    setScreen("insights");
+  }
 
-    if (statsToTrack.length === 0) {
-      showToast("Please select at least one stat to track", "error");
-      return;
-    }
+  function isActionConfigValid() {
+    if (actionType === "archive") return true;
+    if (actionType === "assignMember") return Boolean(actionConfig.memberId);
+    if (actionType === "updateDue") return Boolean(actionConfig.dueDate);
+    if (actionType === "addLabel") return Boolean(actionConfig.labelId);
+    if (actionType === "moveToList") return Boolean(actionConfig.targetListId);
+    return false;
+  }
+
+  async function handleApplyChanges() {
+    if (selectedCards.length === 0 || !isActionConfigValid()) return;
+    setApplying(true);
+
+    const beforeMetrics = computeBoardHealthMetrics(cards, listMap);
+    const affectedIds = new Set(selectedCards.map((c) => c.id));
+
     try {
-      const key = TRELLO_API_KEY;
-      const token = getStoredToken();
-      if (!token) {
-        showToast("Not authorized", "error");
-        return;
-      }
-      const t = window.TrelloPowerUp?.iframe?.();
-      if (!t) return;
-      const board = await t.board("id");
-      const boardId = board.id;
+      if (!isDemo) {
+        const key = TRELLO_API_KEY;
+        const activeToken = getStoredToken();
 
-      let targetListId;
-      if (mode === "list" && listId) {
-        targetListId = listId;
-      } else {
-        const boardLists = await getBoardLists(key, token, boardId);
-        let cardlyticsList = boardLists.find((l) => l.name === "Cardlytics");
-        if (!cardlyticsList) {
-          cardlyticsList = await createList(key, token, boardId, "Cardlytics");
+        await Promise.all(
+          selectedCards.map((card) => {
+            if (actionType === "archive") {
+              return archiveCard(key, activeToken, card.id);
+            }
+            if (actionType === "assignMember") {
+              return assignMemberToCard(
+                key,
+                activeToken,
+                card.id,
+                actionConfig.memberId,
+                card.idMembers || []
+              );
+            }
+            if (actionType === "updateDue") {
+              const dueIso = new Date(`${actionConfig.dueDate}T12:00:00Z`).toISOString();
+              return updateCardDueDate(key, activeToken, card.id, dueIso);
+            }
+            if (actionType === "addLabel") {
+              return addLabelToCard(
+                key,
+                activeToken,
+                card.id,
+                actionConfig.labelId,
+                card.idLabels || []
+              );
+            }
+            if (actionType === "moveToList") {
+              const destList = listMap[actionConfig.targetListId];
+              const destBoardId =
+                destList && destList.idBoard !== card.idBoard
+                  ? destList.idBoard
+                  : null;
+              return moveCardToList(
+                key,
+                activeToken,
+                card.id,
+                actionConfig.targetListId,
+                destBoardId
+              );
+            }
+            return Promise.resolve();
+          })
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const targetLabel = labelMap[actionConfig.labelId];
+      const targetMember = memberMap[actionConfig.memberId];
+      const targetList = listMap[actionConfig.targetListId];
+
+      const updatedCards = cards.map((card) => {
+        if (!affectedIds.has(card.id)) return card;
+
+        if (actionType === "archive") {
+          return { ...card, closed: true, dateLastActivity: nowIso };
         }
-        targetListId = cardlyticsList.id;
-        setTrackingListName("Cardlytics");
-      }
-      if (!targetListId) {
-        showToast("List not found", "error");
-        return;
-      }
+        if (actionType === "assignMember" && actionConfig.memberId) {
+          const idMembers = card.idMembers?.includes(actionConfig.memberId)
+            ? card.idMembers
+            : [...(card.idMembers || []), actionConfig.memberId];
+          return { ...card, idMembers, dateLastActivity: nowIso };
+        }
+        if (actionType === "updateDue" && actionConfig.dueDate) {
+          const dueIso = new Date(`${actionConfig.dueDate}T12:00:00Z`).toISOString();
+          return { ...card, due: dueIso, dueComplete: false, dateLastActivity: nowIso };
+        }
+        if (actionType === "addLabel" && targetLabel) {
+          const hasLbl = card.labels?.some((l) => l.id === targetLabel.id);
+          return {
+            ...card,
+            labels: hasLbl ? card.labels : [...(card.labels || []), targetLabel],
+            idLabels: hasLbl
+              ? card.idLabels
+              : [...(card.idLabels || []), targetLabel.id],
+            dateLastActivity: nowIso,
+          };
+        }
+        if (actionType === "moveToList" && targetList) {
+          return {
+            ...card,
+            idList: targetList.id,
+            idBoard: targetList.idBoard || card.idBoard,
+            dateLastActivity: nowIso,
+          };
+        }
+        return card;
+      });
 
-      for (const stat of statsToTrack) {
-        const defaults = DEFAULT_STAT_CONFIG[stat];
-        const saved = configToUse[stat];
-        const count = stats[stat];
+      setCards(updatedCards);
+      const afterMetrics = computeBoardHealthMetrics(updatedCards, listMap);
 
-        const metaTag =
-          mode === "list" && listId
-            ? `\n\n[_]: cardlytics:mode:list:listId:${listId}:statType:${stat}`
-            : `\n\n[_]: cardlytics:mode:board:statType:${stat}`;
+      let actionSummaryLabel =
+        CLEANUP_ACTIONS.find((a) => a.id === actionType)?.title || "Updated";
+      if (actionType === "archive") actionSummaryLabel = "Archived";
+      if (actionType === "assignMember")
+        actionSummaryLabel = `Assigned to ${targetMember?.fullName || "Member"}`;
+      if (actionType === "updateDue")
+        actionSummaryLabel = `Due ${formatDueDate(actionConfig.dueDate)}`;
+      if (actionType === "addLabel")
+        actionSummaryLabel = `Added "${targetLabel?.name || targetLabel?.color || "Label"}"`;
+      if (actionType === "moveToList")
+        actionSummaryLabel = `Moved to ${targetList?.name || "List"}`;
 
-        const cardName = saved?.cardName || defaults.name;
-        const desc = `${count} card(s) tracked by Cardlytics.${metaTag}`;
-        const cover = saved?.cover || defaults.cover;
-
-        const coverImageDataUrl = await generateStatCoverImage(
-          count,
-          cover,
-          saved?.coverImage || null,
-        );
-
-        await createCard(
-          key,
-          token,
-          targetListId,
-          cardName,
-          desc,
-          cover,
-          coverImageDataUrl,
-        );
-      }
-
-      showToast(
-        `${statsToTrack.length} card(s) added to "${trackingListName}" ✅`,
-      );
-      setSelectedStats([]);
+      setCleanupResult({
+        appliedCards: selectedCards,
+        actionType,
+        actionSummaryLabel,
+        labelsAddedCount: actionType === "addLabel" ? selectedCards.length : 0,
+        beforeMetrics,
+        afterMetrics,
+      });
+      setSelectedCardIds([]);
+      setScreen("complete");
+      showToast(`${selectedCards.length} card(s) updated successfully`);
     } catch (err) {
-      console.error("Trello API Error:", err);
-      showToast("Something went wrong. Please try again.", "error");
+      console.error("Failed to apply cleanup changes:", err);
+      showToast("Could not apply all changes to Trello. Please retry.", "error");
+    } finally {
+      setApplying(false);
     }
-  };
+  }
+
+  function handleScanAgain() {
+    setCleanupResult(null);
+    setSelectedCardIds([]);
+    setScreen("choose");
+    if (!isDemo && token) {
+      setLoading(true);
+      fetchWorkspacePayload(token)
+        .then(applyWorkspacePayload)
+        .catch(() => showToast("Failed to refresh Trello boards.", "error"))
+        .finally(() => setLoading(false));
+    }
+  }
+
+  const currentStepNum =
+    screen === "choose" ? 1 : screen === "insights" ? 2 : 3;
 
   return (
-    <div className="popup">
-      <Toast toast={toast} />
+    <div className="bd-shell">
+      {toast && (
+        <div className={`bd-toast ${toast.type === "error" ? "is-error" : "is-success"}`}>
+          <span>{toast.type === "error" ? "⚠" : "✓"}</span>
+          <span>{toast.message}</span>
+        </div>
+      )}
 
-      <CustomizeFlow
-        show={showCustomize}
+      <div className="bd-window">
+        <StepHeader
+          currentStep={currentStepNum}
+          isWelcome={screen === "choose"}
+          isDemo={isDemo}
+          onClose={handleCloseApp}
+          onStepClick={(stepNum) => {
+            if (stepNum === 1) setScreen("choose");
+            if (stepNum === 2 && screen !== "choose") setScreen("insights");
+          }}
+        />
+
+        <main className="bd-main">
+          {loading ? (
+            <div className="bd-loading-state">
+              <div className="bd-spinner" />
+              <p>Scanning your Trello workspace…</p>
+            </div>
+          ) : (
+            <>
+              {screen === "choose" && (
+                <ChooseTrackStep
+                  selectedViewId={selectedViewId}
+                  viewCounts={viewCounts}
+                  customViews={customViews}
+                  onSelectView={(id) => setSelectedViewId(id)}
+                  onPreviewView={(id) => setPreviewModalViewId(id)}
+                  onOpenCustomModal={() => setShowCustomModal(true)}
+                />
+              )}
+
+              {screen === "insights" && (
+                <InsightsStep
+                  cards={viewCards}
+                  selectedViewId={selectedViewId}
+                  customViews={customViews}
+                  boards={boards}
+                  lists={lists}
+                  members={members}
+                  labels={labels}
+                  boardMap={boardMap}
+                  listMap={listMap}
+                  targetListId={targetListId}
+                  onChangeTargetList={(id) => setTargetListId(id)}
+                  onChangeView={(id) => {
+                    setSelectedViewId(id);
+                    setSelectedCardIds([]);
+                  }}
+                  selectedCardIds={selectedCardIds}
+                  onToggleCard={handleToggleCard}
+                  onToggleAllCards={handleToggleAllCards}
+                />
+              )}
+
+              {screen === "action" && (
+                <CleanupActionStep
+                  selectedCards={selectedCards}
+                  listMap={listMap}
+                  boardMap={boardMap}
+                  members={members}
+                  labels={labels}
+                  lists={lists}
+                  actionType={actionType}
+                  actionConfig={actionConfig}
+                  onSelectAction={(id) => setActionType(id)}
+                  onUpdateConfig={(patch) =>
+                    setActionConfig((prev) => ({ ...prev, ...patch }))
+                  }
+                />
+              )}
+
+              {screen === "preview" && (
+                <PreviewChangesStep
+                  selectedCards={selectedCards}
+                  listMap={listMap}
+                  memberMap={memberMap}
+                  labelMap={labelMap}
+                  actionType={actionType}
+                  actionConfig={actionConfig}
+                />
+              )}
+
+              {screen === "complete" && (
+                <CleanupCompleteStep result={cleanupResult} />
+              )}
+            </>
+          )}
+        </main>
+
+        <footer className="bd-footer">
+          <button
+            type="button"
+            className="bd-btn-secondary"
+            onClick={() => setShowContactModal(true)}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+              <path d="M21 11.5C21 16.2 16.9 20 12 20C10.4 20 8.9 19.6 7.6 18.9L3 20L4.2 15.8C3.4 14.5 3 13 3 11.5C3 6.8 7.1 3 12 3C16.9 3 21 6.8 21 11.5Z" strokeLinejoin="round" />
+            </svg>
+            Contact us
+          </button>
+
+          <div className="bd-footer-actions">
+            {screen === "choose" && (
+              <button
+                type="button"
+                className="bd-btn-primary"
+                onClick={() => openInsightsForView(selectedViewId)}
+              >
+                Let&apos;s get started →
+              </button>
+            )}
+
+            {screen === "insights" && (
+              <>
+                <button
+                  type="button"
+                  className="bd-btn-secondary"
+                  onClick={() => setScreen("choose")}
+                >
+                  ← Back
+                </button>
+                <button
+                  type="button"
+                  className="bd-btn-primary"
+                  disabled={selectedCardIds.length === 0}
+                  onClick={() => setScreen("action")}
+                >
+                  Clean Up ({selectedCardIds.length} selected) →
+                </button>
+              </>
+            )}
+
+            {screen === "action" && (
+              <>
+                <button
+                  type="button"
+                  className="bd-btn-secondary"
+                  onClick={() => setScreen("insights")}
+                >
+                  ← Back
+                </button>
+                <button
+                  type="button"
+                  className="bd-btn-primary"
+                  disabled={!isActionConfigValid()}
+                  onClick={() => setScreen("preview")}
+                >
+                  Preview Changes →
+                </button>
+              </>
+            )}
+
+            {screen === "preview" && (
+              <>
+                <button
+                  type="button"
+                  className="bd-btn-secondary"
+                  disabled={applying}
+                  onClick={() => setScreen("action")}
+                >
+                  ← Back
+                </button>
+                <button
+                  type="button"
+                  className="bd-btn-primary"
+                  disabled={applying}
+                  onClick={handleApplyChanges}
+                >
+                  {applying ? "Applying Changes…" : "Apply Changes →"}
+                </button>
+              </>
+            )}
+
+            {screen === "complete" && (
+              <>
+                <button
+                  type="button"
+                  className="bd-btn-secondary"
+                  onClick={handleScanAgain}
+                >
+                  ↻ Scan Again
+                </button>
+                <button
+                  type="button"
+                  className="bd-btn-primary"
+                  onClick={handleCloseApp}
+                >
+                  Done ✓
+                </button>
+              </>
+            )}
+          </div>
+        </footer>
+      </div>
+
+      <PreviewViewModal
+        viewId={previewModalViewId}
+        cards={previewModalCards}
+        boardMap={boardMap}
+        listMap={listMap}
+        onClose={() => setPreviewModalViewId(null)}
+        onStartWithView={(id) => openInsightsForView(id)}
+      />
+
+      <CustomViewModal
+        show={showCustomModal}
+        boards={boards}
         lists={lists}
-        stats={stats}
-        memberName={memberFullName}
-        customizeStat={customizeStat}
-        setCustomizeStat={setCustomizeStat}
-        onSave={async (type, cfg) => {
-          const newConfig = { ...cardConfig, [type]: cfg };
-          setCardConfig(newConfig);
-          setShowCustomize(false);
-          setCustomizeStat(null);
-          await handleTrack([type], newConfig);
-        }}
-        onClose={() => {
-          setShowCustomize(false);
-          setCustomizeStat(null);
+        onClose={() => setShowCustomModal(false)}
+        onCreate={(newView) => {
+          setCustomViews((prev) => [...prev, newView]);
+          openInsightsForView(newView.id);
         }}
       />
-      <SubscriptionModal
-  show={showSubscription}
-  token={token}
-  onClose={() => setShowSubscription(false)}
-  onStatusKnown={setKnownPlan}
-/>
 
-      <div className="header">
-        <div className="header-left">
-          <div className="trello-icon">T</div>
-          <h3>Cardlytics — Track</h3>
-        </div>
-        <div className="header-actions">
-          <button
-  className="btn-customize"
-  onClick={() => setShowSubscription(true)}
-  style={{
-    background: knownPlan?.isActive
-      ? "linear-gradient(135deg, #e8b339, #c9962a)"
-      : "transparent",
-    border: knownPlan?.isActive ? "none" : "1px solid #e8b339",
-    color: knownPlan?.isActive ? "#1a1a1a" : "#e8b339",
-    fontWeight: 700,
-  }}
->
-  {knownPlan?.isActive ? "👑 Pro" : "⚡ Buy Pro"}
-</button>
-          <button
-            className="btn-customize"
-            onClick={() => {
-              const t = window.TrelloPowerUp?.iframe?.();
-              if (t) {
-                t.board("id").then((board) => {
-                  t.modal({
-                    title: "Cardlytics — All Cards",
-                    url: `./index.html?view=card-details&boardId=${board.id}&statType=all&mode=board`,
-                    fullscreen: true,
-                  });
-                });
-              }
-            }}
-          >
-            All Cards
-          </button>
-          <button
-            className="btn-customize"
-            onClick={() => setShowCustomize(true)}
-          >
-            Customize
-          </button>
-        </div>
-      </div>
-
-      <div className="body">
-        {mode === "list" && trackingListName && (
-          <div className="list-context-badge">
-            <span className="badge-scope">Scope</span>
-            <span className="badge-divider" />
-            <span className="badge-name">{trackingListName}</span>
-          </div>
-        )}
-
-        <Section title="MY WORK">
-          <StatCard
-            value={stats.assigned}
-            label="Assigned to me across workspace"
-            tag="live"
-            type="assigned"
-            onClick={handleStatClick}
-            selected={selectedStats}
-          />
-          <StatCard
-            value={stats.dueThisWeek}
-            label={`Due this week · ${mode === "list" && trackingListName ? trackingListName : "this board"}`}
-            type="dueThisWeek"
-            onClick={handleStatClick}
-            selected={selectedStats}
-          />
-          <StatCard
-            value={stats.overdue}
-            label={`Overdue · ${mode === "list" && trackingListName ? trackingListName : "this board"}`}
-            tag="hot"
-            type="overdue"
-            onClick={handleStatClick}
-            selected={selectedStats}
-          />
-        </Section>
-
-        <Section title="BOARD INSIGHTS">
-          <StatCard
-            value={stats.unassigned}
-            label={`Unassigned · ${mode === "list" && trackingListName ? trackingListName : "this board"}`}
-            type="unassigned"
-            onClick={handleStatClick}
-            selected={selectedStats}
-          />
-          <StatCard
-            value={stats.withLabel}
-            label={`With a label · ${mode === "list" && trackingListName ? trackingListName : "this board"}`}
-            type="withLabel"
-            onClick={handleStatClick}
-            selected={selectedStats}
-          />
-          <StatCard
-            value={stats.stale}
-            label={`Stale · ${mode === "list" && trackingListName ? trackingListName : "this board"}`}
-            type="stale"
-            onClick={handleStatClick}
-            selected={selectedStats}
-          />
-        </Section>
-
-        <Section title="ACTIVITY">
-          <StatCard
-            value={stats.createdToday}
-            label={`Created today · ${mode === "list" && trackingListName ? trackingListName : "this board"}`}
-            type="createdToday"
-            onClick={handleStatClick}
-            selected={selectedStats}
-          />
-
-          {mode === "board" && (
-            <div
-              className={`card list-picker ${selectedListId && selectedStats.includes("cardsInList") ? "selected" : ""}`}
-              onClick={() => {
-                if (selectedListId) handleStatClick("cardsInList");
-              }}
-            >
-              <div className="list-picker-top">
-                {selectedListCount !== null && (
-                  <div className="card-value">{selectedListCount}</div>
-                )}
-                <select
-                  className="list-dropdown"
-                  value={selectedListId}
-                  onChange={handleListChange}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <option value="">Select a list</option>
-                  {lists.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="card-label">
-                {selectedListId
-                  ? "Click to select · Cards in list"
-                  : "Select a list first"}
-              </div>
-            </div>
-          )}
-
-          {mode === "list" && (
-            <StatCard
-              value={stats.cardsInList}
-              label="Cards in this list"
-              type="cardsInList"
-              onClick={handleStatClick}
-              selected={selectedStats}
-            />
-          )}
-
-          <div className="add-filter-card">+ Add filter</div>
-        </Section>
-      </div>
-
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "flex-end",
-          padding: "8px 12px",
-        }}
-      >
-        <button
-          className="btn-customize"
-          onClick={() => handleTrack()}
-          disabled={selectedStats.length === 0}
-          style={{
-            background: selectedStats.length > 0 ? "#1d4ed8" : undefined,
-            borderColor: selectedStats.length > 0 ? "#3B82F6" : undefined,
-            color: selectedStats.length > 0 ? "#fff" : undefined,
-            cursor: selectedStats.length === 0 ? "not-allowed" : "pointer",
-            opacity: selectedStats.length === 0 ? 0.5 : 1,
-            padding: "7px 24px",
-            fontSize: "13px",
-          }}
-        >
-          Track
-        </button>
-      </div>
-
-      <div className="footer">
-        <div className="footer-tracking">
-          <span className="footer-tracking-icon">📌</span>
-          <span className="footer-tracking-text">
-            Tracking to: <strong>{trackingListName || "..."}</strong>
-          </span>
-        </div>
-        <div className="footer-right">
-          <span className="footer-text">Updated: {lastUpdated}</span>
-          <button className="btn-refresh" onClick={fetchData}>
-            ↻
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function Section({ title, children }) {
-  return (
-    <div className="section">
-      <p className="section-title">{title}</p>
-      <div className="grid">{children}</div>
-    </div>
-  );
-}
-
-function StatCard({ value, label, tag, type, onClick, selected }) {
-  return (
-    <div
-      className={`card ${selected.includes(type) ? "selected" : ""}`}
-      onClick={() => onClick(type)}
-    >
-      {tag === "live" && <span className="tag live">Live</span>}
-      {tag === "hot" && <span className="tag hot">Hot</span>}
-      <div className="card-value">{value}</div>
-      <div className="card-label">{label}</div>
+      <ContactModal
+        show={showContactModal}
+        onClose={() => setShowContactModal(false)}
+      />
     </div>
   );
 }
