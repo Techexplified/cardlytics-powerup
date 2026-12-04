@@ -62,7 +62,6 @@ export default function App() {
   );
   const [applying, setApplying] = useState(false);
   const [toast, setToast] = useState(null);
-  const [connectionHint, setConnectionHint] = useState("");
 
   // Workspace data
   const [memberId, setMemberId] = useState(null);
@@ -256,7 +255,6 @@ export default function App() {
     setLists(payload.lists);
     setMembers(payload.members);
     setLabels(payload.labels);
-    setConnectionHint(payload.hint || "");
     if (payload.lists.length > 0) {
       setTargetListId((prev) => prev || payload.lists[0].id);
     }
@@ -573,6 +571,10 @@ export default function App() {
         <StepHeader
           currentStep={currentStepNum}
           isWelcome={screen === "choose"}
+          inTrelloModal={Boolean(getTrelloIframe())}
+          needsConnect={!getStoredToken() && !getTrelloIframe()}
+          onRefresh={handleScanAgain}
+          onConnect={handleConnectTrello}
           onClose={handleCloseApp}
           onStepClick={(stepNum) => {
             if (stepNum === 1) setScreen("choose");
@@ -588,29 +590,6 @@ export default function App() {
             </div>
           ) : (
             <>
-              {connectionHint && (
-                <div className="bd-connection-banner">
-                  <span>{connectionHint}</span>
-                  <div className="bd-connection-actions">
-                    <button
-                      type="button"
-                      className="bd-preview-btn"
-                      onClick={handleScanAgain}
-                    >
-                      ↻ Refresh
-                    </button>
-                    {!getStoredToken() && !getTrelloIframe() && (
-                      <button
-                        type="button"
-                        className="bd-preview-btn"
-                        onClick={handleConnectTrello}
-                      >
-                        Connect Trello
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
               {screen === "choose" && (
                 <ChooseTrackStep
                   selectedViewId={selectedViewId}

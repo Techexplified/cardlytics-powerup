@@ -9,29 +9,55 @@ const STEPS = [
 export default function StepHeader({
   currentStep,
   isWelcome = false,
+  inTrelloModal = false,
+  needsConnect = false,
+  onRefresh,
+  onConnect,
   onClose,
   onStepClick,
 }) {
   return (
     <header className="bd-header">
       <div className="bd-topbar">
-        <div className="bd-topbar-left" />
+        <div className="bd-topbar-left">
+          {typeof onRefresh === "function" && (
+            <button
+              type="button"
+              className="bd-top-pill-btn"
+              onClick={onRefresh}
+              title="Refresh cards from Trello"
+            >
+              ↻ Refresh
+            </button>
+          )}
+          {needsConnect && typeof onConnect === "function" && (
+            <button
+              type="button"
+              className="bd-top-pill-btn is-accent"
+              onClick={onConnect}
+            >
+              Connect Trello
+            </button>
+          )}
+        </div>
         <div className="bd-topbar-title">
           <span>{isWelcome ? "Welcome to Board Declutter V2" : "Board Declutter V2"}</span>
           <span className="bd-title-sparkle">✨</span>
         </div>
         <div className="bd-topbar-right">
-          <button
-            type="button"
-            className="bd-close-btn"
-            onClick={onClose}
-            title="Close"
-            aria-label="Close"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-              <path d="M18 6L6 18M6 6L18 18" strokeLinecap="round" />
-            </svg>
-          </button>
+          {!inTrelloModal && (
+            <button
+              type="button"
+              className="bd-close-btn"
+              onClick={onClose}
+              title="Close"
+              aria-label="Close"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="M18 6L6 18M6 6L18 18" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
         </div>
       </div>
 
