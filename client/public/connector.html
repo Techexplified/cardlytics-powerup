@@ -24,7 +24,8 @@
                   return t.modal({
                     title: "Board Declutter V2",
                     url: BASE_URL + "/index.html?mode=board",
-                    fullscreen: true,
+                    fullscreen: false,
+                    height: 680,
                   });
                 },
               },
@@ -39,7 +40,8 @@
                     return t.modal({
                       title: "Board Declutter V2",
                       url: BASE_URL + "/index.html?mode=list&listId=" + list.id,
-                      fullscreen: true,
+                      fullscreen: false,
+                      height: 680,
                     });
                   });
                 },
@@ -50,7 +52,8 @@
             return t.modal({
               title: "Welcome to Board Declutter V2",
               url: BASE_URL + "/index.html?mode=onboarding",
-              fullscreen: true,
+              fullscreen: false,
+              height: 680,
             });
           },
           "remove-data": function (t) {
@@ -66,7 +69,8 @@
             return t.modal({
               title: "Connect Board Declutter V2",
               url: BASE_URL + "/index.html?mode=auth",
-              fullscreen: true,
+              fullscreen: false,
+              height: 680,
             });
           },
         },
