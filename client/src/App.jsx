@@ -39,16 +39,30 @@ import {
 } from "./components/Modals";
 import "./index.css";
 
+let trelloIframeSingleton = null;
+function getTrelloIframe() {
+  if (typeof window === "undefined") return null;
+  if (window.self === window.top) return null;
+  if (!trelloIframeSingleton && window.TrelloPowerUp?.iframe) {
+    trelloIframeSingleton = window.TrelloPowerUp.iframe({
+      appKey: TRELLO_API_KEY,
+      appName: "Board Declutter V2",
+    });
+  }
+  return trelloIframeSingleton;
+}
+
 export default function App() {
   const params = new URLSearchParams(window.location.search);
   const mode = params.get("mode");
   const initialListId = params.get("listId") || "";
 
   const [loading, setLoading] = useState(() =>
-    Boolean(getStoredToken() || window.TrelloPowerUp?.iframe)
+    Boolean(getStoredToken() || getTrelloIframe())
   );
   const [applying, setApplying] = useState(false);
   const [toast, setToast] = useState(null);
+  const [connectionHint, setConnectionHint] = useState("");
 
   // Workspace data
   const [memberId, setMemberId] = useState(null);
@@ -88,23 +102,10 @@ export default function App() {
 
   const fetchFromPowerUpContext = useCallback(async (t) => {
     const [me, board, boardLists, boardCards] = await Promise.all([
-      t.member("id", "fullName", "username", "initials").catch(() => null),
-      t.board("id", "name", "members", "labels").catch(() => null),
-      t.lists("id", "name").catch(() => []),
-      t
-        .cards(
-          "id",
-          "name",
-          "idList",
-          "members",
-          "labels",
-          "due",
-          "dueComplete",
-          "dateLastActivity",
-          "closed",
-          "url"
-        )
-        .catch(() => []),
+      t.member("all").catch(() => null),
+      t.board("all").catch(() => null),
+      t.lists("all").catch(() => []),
+      t.cards("all").catch(() => []),
     ]);
 
     if (!board) {
@@ -115,6 +116,7 @@ export default function App() {
         lists: [],
         members: [],
         labels: [],
+        hint: "Could not read board context from Trello. Try refreshing.",
       };
     }
 
@@ -139,11 +141,15 @@ export default function App() {
       lists: normalizedLists,
       members: board.members || [],
       labels: (board.labels || []).map((l) => ({ ...l, idBoard: board.id })),
+      hint:
+        normalizedCards.length === 0
+          ? `Board "${board.name}" currently has 0 open cards. Add cards on Trello and click Refresh.`
+          : "",
     };
   }, []);
 
   const fetchWorkspacePayload = useCallback(async () => {
-    const t = window.TrelloPowerUp?.iframe?.();
+    const t = getTrelloIframe();
     let activeToken = getStoredToken();
     if (!activeToken && t?.get) {
       activeToken = await t.get("member", "private", "token").catch(() => null);
@@ -161,12 +167,13 @@ export default function App() {
         lists: [],
         members: [],
         labels: [],
+        hint: "Opened outside Trello. Launch from a Trello board's Power-Up button or connect your Trello account.",
       };
     }
 
     const key = TRELLO_API_KEY;
     const contextBoardId = t
-      ? (await t.board("id")).id
+      ? (await t.board("id").catch(() => null))?.id
       : new URLSearchParams(window.location.search).get("boardId");
 
     const [me, openBoards] = await Promise.all([
@@ -195,6 +202,7 @@ export default function App() {
         lists: [],
         members: [],
         labels: [],
+        hint: "No open Trello boards found for this account.",
       };
     }
 
@@ -234,6 +242,10 @@ export default function App() {
       lists: allLists,
       members: Array.from(memberDedup.values()),
       labels: Array.from(labelDedup.values()),
+      hint:
+        allCards.length === 0
+          ? "Your connected Trello boards currently have 0 open cards."
+          : "",
     };
   }, [fetchFromPowerUpContext]);
 
@@ -244,6 +256,7 @@ export default function App() {
     setLists(payload.lists);
     setMembers(payload.members);
     setLabels(payload.labels);
+    setConnectionHint(payload.hint || "");
     if (payload.lists.length > 0) {
       setTargetListId((prev) => prev || payload.lists[0].id);
     }
@@ -329,13 +342,31 @@ export default function App() {
   );
 
   function handleCloseApp() {
-    const t = window.TrelloPowerUp?.iframe?.();
+    const t = getTrelloIframe();
     if (t?.closeModal) {
       t.closeModal();
       return;
     }
     setScreen("choose");
     setSelectedCardIds([]);
+  }
+
+  async function handleConnectTrello() {
+    try {
+      const newToken = await authorizeWithTrello();
+      storeToken(newToken);
+      const t = getTrelloIframe();
+      if (t?.set) {
+        await t.set("member", "private", "token", newToken).catch(() => {});
+      }
+      setLoading(true);
+      const payload = await fetchWorkspacePayload();
+      applyWorkspacePayload(payload);
+    } catch (err) {
+      showToast(err?.message || "Trello connection cancelled.", "error");
+    } finally {
+      setLoading(false);
+    }
   }
 
   function handleToggleCard(cardId) {
@@ -380,7 +411,7 @@ export default function App() {
 
     try {
       const key = TRELLO_API_KEY;
-      const t = window.TrelloPowerUp?.iframe?.();
+      const t = getTrelloIframe();
       let activeToken = getStoredToken();
       if (!activeToken && t?.get) {
         activeToken = await t.get("member", "private", "token").catch(() => null);
@@ -557,6 +588,29 @@ export default function App() {
             </div>
           ) : (
             <>
+              {connectionHint && (
+                <div className="bd-connection-banner">
+                  <span>{connectionHint}</span>
+                  <div className="bd-connection-actions">
+                    <button
+                      type="button"
+                      className="bd-preview-btn"
+                      onClick={handleScanAgain}
+                    >
+                      ↻ Refresh
+                    </button>
+                    {!getStoredToken() && !getTrelloIframe() && (
+                      <button
+                        type="button"
+                        className="bd-preview-btn"
+                        onClick={handleConnectTrello}
+                      >
+                        Connect Trello
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               {screen === "choose" && (
                 <ChooseTrackStep
                   selectedViewId={selectedViewId}
