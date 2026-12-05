@@ -79,12 +79,19 @@ export async function getBoardLabels(key, token, boardId) {
 
 // ── Cleanup Actions ──────────────────────────────────────────────────────────
 
+async function throwTrelloError(res, fallback) {
+  const text = await res.text().catch(() => "");
+  const err = new Error(text ? `Trello ${res.status}: ${text}` : `${fallback} (${res.status})`);
+  err.status = res.status;
+  throw err;
+}
+
 export async function archiveCard(key, token, cardId) {
   const res = await fetch(
     `${BASE}/cards/${cardId}?${buildAuth(key, token)}&closed=true`,
     { method: "PUT" }
   );
-  if (!res.ok) throw new Error(`Failed to archive card ${cardId}`);
+  if (!res.ok) await throwTrelloError(res, `Failed to archive card ${cardId}`);
   return res.json();
 }
 
@@ -94,7 +101,7 @@ export async function assignMemberToCard(key, token, cardId, memberId, existingM
     `${BASE}/cards/${cardId}/idMembers?${buildAuth(key, token)}&value=${encodeURIComponent(memberId)}`,
     { method: "POST" }
   );
-  if (!res.ok) throw new Error(`Failed to assign member to card ${cardId}`);
+  if (!res.ok) await throwTrelloError(res, `Failed to assign member to card ${cardId}`);
   return res.json();
 }
 
@@ -103,7 +110,7 @@ export async function updateCardDueDate(key, token, cardId, dueIso) {
     `${BASE}/cards/${cardId}?${buildAuth(key, token)}&due=${encodeURIComponent(dueIso)}&dueComplete=false`,
     { method: "PUT" }
   );
-  if (!res.ok) throw new Error(`Failed to update due date on card ${cardId}`);
+  if (!res.ok) await throwTrelloError(res, `Failed to update due date on card ${cardId}`);
   return res.json();
 }
 
@@ -113,7 +120,7 @@ export async function addLabelToCard(key, token, cardId, labelId, existingLabelI
     `${BASE}/cards/${cardId}/idLabels?${buildAuth(key, token)}&value=${encodeURIComponent(labelId)}`,
     { method: "POST" }
   );
-  if (!res.ok) throw new Error(`Failed to add label to card ${cardId}`);
+  if (!res.ok) await throwTrelloError(res, `Failed to add label to card ${cardId}`);
   return res.json();
 }
 
@@ -123,6 +130,6 @@ export async function moveCardToList(key, token, cardId, listId, targetBoardId =
     url += `&idBoard=${encodeURIComponent(targetBoardId)}`;
   }
   const res = await fetch(url, { method: "PUT" });
-  if (!res.ok) throw new Error(`Failed to move card ${cardId}`);
+  if (!res.ok) await throwTrelloError(res, `Failed to move card ${cardId}`);
   return res.json();
 }

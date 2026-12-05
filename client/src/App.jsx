@@ -23,6 +23,7 @@ import {
 import {
   TRELLO_API_KEY,
   authorizeWithTrello,
+  clearToken,
   getStoredToken,
   storeToken,
 } from "./utils/auth";
@@ -97,7 +98,7 @@ export default function App() {
 
   function showToast(message, type = "success") {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3200);
+    setTimeout(() => setToast(null), type === "error" ? 6000 : 3200);
   }
 
   const fetchFromPowerUpContext = useCallback(async (t) => {
@@ -427,10 +428,8 @@ export default function App() {
     try {
       const key = TRELLO_API_KEY;
       const t = getTrelloIframe();
+      // Check stored token synchronously first so window.open keeps the user click gesture
       let activeToken = getStoredToken();
-      if (!activeToken && t?.get) {
-        activeToken = await t.get("member", "private", "token").catch(() => null);
-      }
       if (!activeToken) {
         activeToken = await authorizeWithTrello();
         storeToken(activeToken);
@@ -555,7 +554,15 @@ export default function App() {
       showToast(`${selectedCards.length} card(s) updated successfully`);
     } catch (err) {
       console.error("Failed to apply cleanup changes:", err);
-      showToast("Could not apply changes to Trello. Please retry.", "error");
+      if (err?.status === 401) {
+        clearToken();
+        const t = getTrelloIframe();
+        if (t?.set) t.set("member", "private", "token", null).catch(() => {});
+      }
+      showToast(
+        err?.message || "Could not apply changes to Trello. Please retry.",
+        "error"
+      );
     } finally {
       setApplying(false);
     }
