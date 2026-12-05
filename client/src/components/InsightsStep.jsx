@@ -407,7 +407,20 @@ export default function InsightsStep({
               {filteredCards.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="bd-empty-cell">
-                    No cards match the current view and filters.
+                    <div>No cards match the current view and filters.</div>
+                    {selectedViewId !== "all" && (
+                      <button
+                        type="button"
+                        className="bd-preview-btn"
+                        style={{ marginTop: 10 }}
+                        onClick={() => {
+                          clearFilters();
+                          onChangeView("all");
+                        }}
+                      >
+                        Show All Cards
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (

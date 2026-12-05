@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   getMemberMe,
   getMemberBoards,
@@ -62,6 +62,7 @@ export default function App() {
   );
   const [applying, setApplying] = useState(false);
   const [toast, setToast] = useState(null);
+  const mainRef = useRef(null);
 
   // Workspace data
   const [memberId, setMemberId] = useState(null);
@@ -248,17 +249,33 @@ export default function App() {
     };
   }, [fetchFromPowerUpContext]);
 
-  const applyWorkspacePayload = useCallback((payload) => {
-    setMemberId(payload.memberId);
-    setBoards(payload.boards);
-    setCards(payload.cards);
-    setLists(payload.lists);
-    setMembers(payload.members);
-    setLabels(payload.labels);
-    if (payload.lists.length > 0) {
-      setTargetListId((prev) => prev || payload.lists[0].id);
-    }
-  }, []);
+  const applyWorkspacePayload = useCallback(
+    (payload) => {
+      setMemberId(payload.memberId);
+      setBoards(payload.boards);
+      setCards(payload.cards);
+      setLists(payload.lists);
+      setMembers(payload.members);
+      setLabels(payload.labels);
+      const resolvedListId = targetListId || payload.lists[0]?.id || "";
+      if (payload.lists.length > 0) {
+        setTargetListId((prev) => prev || payload.lists[0].id);
+      }
+      if (mode !== "list" && payload.cards.length > 0) {
+        const counts = computeViewCounts(payload.cards, {
+          memberId: payload.memberId,
+          targetListId: resolvedListId,
+          customViews: [],
+        });
+        setSelectedViewId((prev) => {
+          if (prev !== "assigned" || counts.assigned > 0) return prev;
+          const firstNonEmpty = Object.entries(counts).find(([, n]) => n > 0)?.[0];
+          return firstNonEmpty || "all";
+        });
+      }
+    },
+    [mode, targetListId]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -555,6 +572,10 @@ export default function App() {
       .finally(() => setLoading(false));
   }
 
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [screen]);
+
   const currentStepNum =
     screen === "choose" ? 1 : screen === "insights" ? 2 : 3;
 
@@ -582,7 +603,7 @@ export default function App() {
           }}
         />
 
-        <main className="bd-main">
+        <main ref={mainRef} className="bd-main">
           {loading ? (
             <div className="bd-loading-state">
               <div className="bd-spinner" />

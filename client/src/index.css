@@ -672,14 +672,14 @@ body {
   background: linear-gradient(180deg, rgba(18, 26, 48, 0.9), rgba(13, 19, 37, 0.95));
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  padding: 16px 18px;
+  padding: 12px 14px;
 }
 
 .bd-table-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
 .bd-table-title {
@@ -706,22 +706,22 @@ body {
 .bd-filters-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .bd-search-box {
   flex: 1;
-  min-width: 190px;
-  max-width: 260px;
+  min-width: 135px;
+  max-width: 190px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   background: rgba(11, 17, 35, 0.8);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  padding: 7px 11px;
+  padding: 6px 9px;
 }
 
 .bd-search-box input {
@@ -731,7 +731,7 @@ body {
   outline: none;
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .bd-search-box input::placeholder {
@@ -742,10 +742,10 @@ body {
   background: rgba(11, 17, 35, 0.8);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
-  padding: 7px 11px;
+  padding: 6px 8px;
   color: #cbd5e1;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   outline: none;
   cursor: pointer;
 }
@@ -765,7 +765,7 @@ body {
   border: 1px solid rgba(148, 163, 184, 0.1);
   border-radius: 10px;
   overflow: auto;
-  max-height: 195px;
+  max-height: 155px;
   background: rgba(10, 15, 30, 0.45);
 }
 
