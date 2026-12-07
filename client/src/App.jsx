@@ -579,15 +579,19 @@ export default function App() {
     }
   }
 
-  function handleScanAgain() {
-    setCleanupResult(null);
-    setSelectedCardIds([]);
-    setScreen("choose");
+  function handleRefreshData() {
     setLoading(true);
     fetchWorkspacePayload()
       .then(applyWorkspacePayload)
       .catch(() => showToast("Failed to refresh Trello boards.", "error"))
       .finally(() => setLoading(false));
+  }
+
+  function handleScanAgain() {
+    setCleanupResult(null);
+    setSelectedCardIds([]);
+    setScreen("choose");
+    handleRefreshData();
   }
 
   useEffect(() => {
@@ -612,7 +616,7 @@ export default function App() {
           isWelcome={screen === "choose"}
           inTrelloModal={Boolean(getTrelloIframe())}
           needsConnect={!getStoredToken() && !getTrelloIframe()}
-          onRefresh={handleScanAgain}
+          onRefresh={handleRefreshData}
           onConnect={handleConnectTrello}
           onClose={handleCloseApp}
           onStepClick={(stepNum) => {
