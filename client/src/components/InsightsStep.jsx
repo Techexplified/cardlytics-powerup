@@ -61,9 +61,13 @@ export default function InsightsStep({
     let toDo = 0;
     let dueSoon = 0;
     let overdue = 0;
+    const listCounts = new Map();
 
     for (const c of cards) {
-      const lname = (listMap[c.idList]?.name || "").toLowerCase();
+      const listName = listMap[c.idList]?.name || "List";
+      listCounts.set(listName, (listCounts.get(listName) || 0) + 1);
+
+      const lname = listName.toLowerCase();
       if (lname.includes("progress") || lname.includes("doing") || lname.includes("active")) {
         inProgress++;
       } else if (lname.includes("to do") || lname.includes("todo") || lname.includes("backlog")) {
@@ -73,10 +77,16 @@ export default function InsightsStep({
       if (isCardOverdue(c, now)) overdue++;
     }
 
+    const sortedLists = Array.from(listCounts.entries()).sort((a, b) => b[1] - a[1]);
+    const hasNamedInProgress = inProgress > 0;
+    const hasNamedToDo = toDo > 0;
+
     return {
       total: cards.length,
-      inProgress,
-      toDo,
+      kpi2Label: hasNamedInProgress ? "In Progress" : sortedLists[0]?.[0] || "In Progress",
+      kpi2Value: hasNamedInProgress ? inProgress : sortedLists[0]?.[1] || 0,
+      kpi3Label: hasNamedToDo ? "To Do" : sortedLists[1]?.[0] || "To Do",
+      kpi3Value: hasNamedToDo ? toDo : sortedLists[1]?.[1] || 0,
       dueSoon,
       overdue,
     };
@@ -244,16 +254,16 @@ export default function InsightsStep({
         <div className="bd-kpi-card">
           <KpiIcon type="inProgress" />
           <div className="bd-kpi-meta">
-            <div className="bd-kpi-value">{kpis.inProgress}</div>
-            <div className="bd-kpi-label">In Progress</div>
+            <div className="bd-kpi-value">{kpis.kpi2Value}</div>
+            <div className="bd-kpi-label">{kpis.kpi2Label}</div>
           </div>
         </div>
 
         <div className="bd-kpi-card">
           <KpiIcon type="toDo" />
           <div className="bd-kpi-meta">
-            <div className="bd-kpi-value">{kpis.toDo}</div>
-            <div className="bd-kpi-label">To Do</div>
+            <div className="bd-kpi-value">{kpis.kpi3Value}</div>
+            <div className="bd-kpi-label">{kpis.kpi3Label}</div>
           </div>
         </div>
 

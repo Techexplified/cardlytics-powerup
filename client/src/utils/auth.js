@@ -8,7 +8,7 @@ export const AUTH_CALLBACK_URL =
 export const TRELLO_AUTH_URL = () =>
   `https://trello.com/1/authorize?` +
   `expiration=never` +
-  `&name=Cardlytics` +
+  `&name=${encodeURIComponent("Board Declutter V2")}` +
   `&scope=read,write` +
   `&response_type=token` +
   `&key=${TRELLO_API_KEY}` +
@@ -38,6 +38,13 @@ export function authorizeWithTrello() {
       return;
     }
 
+    const cleanup = () => {
+      window.removeEventListener("message", handler);
+      window.removeEventListener("storage", storageHandler);
+      clearInterval(pollTimer);
+      clearInterval(checkUrlForToken);
+    };
+
     // ✅ Listen for token via postMessage (from auth.html)
     const handler = (event) => {
       if (!event.data) return;
@@ -48,11 +55,9 @@ export function authorizeWithTrello() {
             : event.data;
 
         if (data && data.token) {
-          window.removeEventListener("message", handler);
-          clearInterval(pollTimer);
-          clearInterval(checkUrlForToken);
-
+          cleanup();
           storeToken(data.token);
+          try { popup.close(); } catch { /* ignore */ }
           resolve(data.token);
         }
       } catch {
@@ -60,7 +65,16 @@ export function authorizeWithTrello() {
       }
     };
 
+    const storageHandler = (event) => {
+      if (event.key === TOKEN_KEY && event.newValue) {
+        cleanup();
+        try { popup.close(); } catch { /* ignore */ }
+        resolve(event.newValue);
+      }
+    };
+
     window.addEventListener("message", handler);
+    window.addEventListener("storage", storageHandler);
 
     // ✅ Fallback: read token directly from popup URL
     const checkUrlForToken = setInterval(() => {
@@ -72,9 +86,7 @@ export function authorizeWithTrello() {
           ).get("token");
 
           if (token) {
-            clearInterval(checkUrlForToken);
-            clearInterval(pollTimer);
-
+            cleanup();
             storeToken(token);
             popup.close();
             resolve(token);
@@ -88,10 +100,7 @@ export function authorizeWithTrello() {
     // ✅ Check if popup closed
     const pollTimer = setInterval(() => {
       if (popup.closed) {
-        clearInterval(pollTimer);
-        clearInterval(checkUrlForToken);
-        window.removeEventListener("message", handler);
-
+        cleanup();
         const stored = localStorage.getItem(TOKEN_KEY);
         if (stored) {
           resolve(stored);

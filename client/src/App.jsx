@@ -457,11 +457,22 @@ export default function App() {
             return updateCardDueDate(key, activeToken, card.id, dueIso);
           }
           if (actionType === "addLabel") {
+            const pickedLabel = labelMap[actionConfig.labelId];
+            let resolvedLabelId = actionConfig.labelId;
+            if (pickedLabel && pickedLabel.idBoard !== card.idBoard) {
+              const boardMatch = labels.find(
+                (l) =>
+                  l.idBoard === card.idBoard &&
+                  (l.color === pickedLabel.color ||
+                    (pickedLabel.name && l.name === pickedLabel.name))
+              );
+              if (boardMatch) resolvedLabelId = boardMatch.id;
+            }
             return addLabelToCard(
               key,
               activeToken,
               card.id,
-              actionConfig.labelId,
+              resolvedLabelId,
               card.idLabels || []
             );
           }

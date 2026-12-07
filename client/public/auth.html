@@ -43,8 +43,13 @@
           }, {}).token;
 
         if (token) {
-          window.opener &&
-            window.opener.postMessage(JSON.stringify({ token: token }), '*');
+          try {
+            localStorage.setItem("cardlytics_trello_token", token);
+          } catch (e) {}
+          try {
+            window.opener &&
+              window.opener.postMessage(JSON.stringify({ token: token }), '*');
+          } catch (e) {}
         }
 
         setTimeout(function () { window.close(); }, 300);
