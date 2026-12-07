@@ -1,5 +1,4 @@
-export const TRELLO_API_KEY =
-  import.meta.env.VITE_TRELLO_API_KEY || "0919ce148a7f8507be8f698a755ffeda";
+export const TRELLO_API_KEY = "2082693e62994dce1c1cba5f43e4711b";
 
 // ✅ Hardcoded — window.location.origin is unreliable inside Trello iframes
 export const AUTH_CALLBACK_URL =
@@ -23,7 +22,8 @@ export const clearToken = () => localStorage.removeItem(TOKEN_KEY);
 
 export function authorizeWithTrello() {
   return new Promise((resolve, reject) => {
-    const width = 500, height = 600;
+    const width = 500;
+    const height = 600;
     const left = window.screenX + (window.outerWidth - width) / 2;
     const top = window.screenY + (window.outerHeight - height) / 2;
 
@@ -57,7 +57,11 @@ export function authorizeWithTrello() {
         if (data && data.token) {
           cleanup();
           storeToken(data.token);
-          try { popup.close(); } catch { /* ignore */ }
+          try {
+            popup.close();
+          } catch {
+            // Ignore window close errors
+          }
           resolve(data.token);
         }
       } catch {
@@ -68,7 +72,11 @@ export function authorizeWithTrello() {
     const storageHandler = (event) => {
       if (event.key === TOKEN_KEY && event.newValue) {
         cleanup();
-        try { popup.close(); } catch { /* ignore */ }
+        try {
+          popup.close();
+        } catch {
+          // Ignore window close errors
+        }
         resolve(event.newValue);
       }
     };
@@ -81,9 +89,7 @@ export function authorizeWithTrello() {
       try {
         if (popup.location.href.includes("#token=")) {
           const hash = popup.location.hash;
-          const token = new URLSearchParams(
-            hash.replace("#", "")
-          ).get("token");
+          const token = new URLSearchParams(hash.replace("#", "")).get("token");
 
           if (token) {
             cleanup();
