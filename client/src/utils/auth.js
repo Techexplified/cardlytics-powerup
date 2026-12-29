@@ -1,13 +1,13 @@
-export const TRELLO_API_KEY = "2082693e62994dce1c1cba5f43e4711b";
+export const TRELLO_API_KEY = import.meta.env.VITE_TRELLO_API_KEY;
 
 // ✅ Hardcoded — window.location.origin is unreliable inside Trello iframes
 export const AUTH_CALLBACK_URL =
-  "https://cardlytics-powerup-eight.vercel.app/auth.html";
+  "https://cardlytics-powerup-eight.vercel.app/";
 
 export const TRELLO_AUTH_URL = () =>
   `https://trello.com/1/authorize?` +
   `expiration=never` +
-  `&name=${encodeURIComponent("Board Declutter V2")}` +
+  `&name=Cardlytics` +
   `&scope=read,write` +
   `&response_type=token` +
   `&key=${TRELLO_API_KEY}` +
@@ -47,6 +47,7 @@ export function authorizeWithTrello() {
 
     // ✅ Listen for token via postMessage (from auth.html)
     const handler = (event) => {
+      if (event.source !== popup || event.origin !== new URL(AUTH_CALLBACK_URL).origin) return;
       if (!event.data) return;
       try {
         const data =

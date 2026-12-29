@@ -97,7 +97,7 @@ export default function CheckoutPage() {
       paddle?.Checkout.open({
         transactionId,
         settings: {
-          successUrl: window.location.href,
+          successUrl: window.location.origin + "/",
         },
       });
 
@@ -131,7 +131,7 @@ export default function CheckoutPage() {
         attempts++;
         try {
           const data = await fetchSubscriptionStatus(token);
-          if (data.isActive) {
+          if (data.isPro) {
             handleSuccess();
             return;
           }
